@@ -4,13 +4,17 @@ services:
     build: 
       context: ./api-server
     depends_on:
-      - redis-server
+      redis-server:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     ports:
       - "9002:9002"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       - REDIS_CLIENT=redis://redis-server:6379
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/kdeploy
 
   build-server:
     image: build-server
@@ -20,7 +24,7 @@ services:
       - worker
     environment:
       - S3_BUCKET=build-bucket
-      - S3_ENDPOINT=http://minio:9000 
+      - S3_ENDPOINT=http://minio:9000
       - S3_ACCESS_KEY=minioadmin
       - S3_SECRET_KEY=minioadmin
       - REDIS_CLIENT=redis-server
@@ -32,7 +36,7 @@ services:
       - "8001:8001"
     environment:
       - S3_BUCKET=build-bucket
-      - S3_ENDPOINT=http://minio:9000 
+      - S3_ENDPOINT=http://minio:9000
       - S3_ACCESS_KEY=minioadmin
       - S3_SECRET_KEY=minioadmin
       - REDIS_CLIENT=redis-server
@@ -66,5 +70,22 @@ services:
       exit 0;
       "
 
+  postgres:
+    image: 'postgres:15-alpine'
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=kdeploy
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kdeploy"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
 volumes:
   minio_data:
+  postgres-data:
