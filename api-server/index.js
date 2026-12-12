@@ -7,6 +7,15 @@ const redis = require("redis")
 const app = express()
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } }); 
+const cors = require('cors')
+const {z} = require('zod');
+const {PrismaClient} = require('@prisma/client');
+const { error } = require('console');
+
+const prisma = new PrismaClient({});
+
+
+
 const client = redis.createClient({
     url:process.env.REDIS_CLIENT || 'redis://localhost:6379'
 });
@@ -37,16 +46,52 @@ io.on('connection', (socket) => {
 });
 
 app.use(express.json());
+app.use(cors())
 
-app.post('/project',(req,res)=>{
-    const {gitUrl,slug} = req.body;
-    const projectSl = slug || generateSlug();
+app.post('/project',async (req,res)=>{
+    const schema = z.object({
+        name: z.string(),
+        gitURL: z.string()
+    });
+    const safeParseResult = schema.safeParse(req.body);
+
+    if(!safeParseResult.success){
+        return res.status(400).json({error:safeParseResult.error});
+    }
+    const {name,gitURL} = safeParseResult.data;
+    const project = await prisma.project.create({
+        data: {
+            name,
+            gitURL,
+            subDomain: generateSlug()
+        }
+    });
+
+    return res.json({ status: 'success', data: { project } });
+})
+
+app.post('/deploy', async (req,res)=>{
+    const {projectId} = req.body;
+
+    const project = await prisma.project.findUnique({
+        where: {id:projectId}
+    })
+    if(!project){
+        return res.status(404).json({error:'Project not found'});
+    }
+     const deployment = await prisma.deployment.create({
+        data: {
+            project: { connect: { id: projectId } },
+            status: 'QUEUED'
+        }
+    }); 
     const docker = new Docker();
     docker.createContainer({
         Image: 'build-server',
         Env: [
-    `GIT_REPO_URL=${gitUrl}`,
-    `PROJECT_ID=${projectSl}`,
+    `GIT_REPO_URL=${project.gitURL}`,
+    `PROJECT_ID=${project.subDomain}`,
+    `DEPLOYMENT_ID=${deployment.id}`,
     `S3_BUCKET=${process.env.S3_BUCKET || 'build-bucket'}`,
     `S3_ENDPOINT=${process.env.BUILD_S3_ENDPOINT || 'http://host.docker.internal:9000'}`,
     `S3_ACCESS_KEY=${process.env.S3_ACCESS_KEY || 'minioadmin'}`,
@@ -61,7 +106,7 @@ app.post('/project',(req,res)=>{
         console.log(err);
     });
     
-    return res.json({ status: 'queued', data: { projectSlug: projectSl, url: `http://${projectSl}.localhost:8001` } });
+    return res.json({ status: 'queued', data: { deploymentid: deployment.id,projectSlug: project.subDomain, url: `http://${project.subDomain}.localhost:8001` } });
 })
 
 
