@@ -44,35 +44,44 @@ async function init() {
     })
 
     p.on('close',async function(code){
-        if (code !== 0) {
-            console.error(`Build failed with exit code ${code}`);
-            return;
-        }
-        publishLog("Build compelte");
-        const distFolderPath = path.join(__dirname,'output','dist');
-    
-        const distFolderContents = fs.readdirSync(distFolderPath,{
-           recursive:true
-        });
+        try {
+            if (code !== 0) {
+                console.error(`Build failed with exit code ${code}`);
+                await publishLog(`Err: Build failed with exit code ${code}`);
+                process.exitCode = 1;
+                return;
+            }
+            await publishLog("Build compelte");
+            const distFolderPath = path.join(__dirname,'output','dist');
+        
+            const distFolderContents = fs.readdirSync(distFolderPath,{
+               recursive:true
+            });
 
-        for(const filePath of distFolderContents){
-            const fullPath = path.join(distFolderPath, filePath);
-            if (fs.lstatSync(fullPath).isDirectory()) continue;
+            for(const filePath of distFolderContents){
+                const fullPath = path.join(distFolderPath, filePath);
+                if (fs.lstatSync(fullPath).isDirectory()) continue;
 
-            const fileStream = fs.createReadStream(fullPath);
-            const s3Key = `__outputs/${PROJECT_ID}/${filePath}`;
-            const command = new PutObjectCommand({
-                Bucket: 'build-bucket',
-                Key: s3Key,
-                Body: fileStream,
-                ContentType: mime.lookup(fullPath) || 'application/octet-stream',
+                const fileStream = fs.createReadStream(fullPath);
+                const s3Key = `__outputs/${PROJECT_ID}/${filePath}`;
+                const command = new PutObjectCommand({
+                    Bucket: 'build-bucket',
+                    Key: s3Key,
+                    Body: fileStream,
+                    ContentType: mime.lookup(fullPath) || 'application/octet-stream',
+                    
+                })
+
+                await s3Client.send(command);
                 
-            })
-
-            await s3Client.send(command);
-            
+            }
+        } catch (err) {
+            console.error('Upload error:', err);
+            await publishLog(`Err: ${err.message}`);
+            process.exitCode = 1;
+        } finally {
+            await client.quit();
         }
-        await client.quit();
 
     })
 }
