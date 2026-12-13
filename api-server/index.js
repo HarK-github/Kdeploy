@@ -99,15 +99,46 @@ app.post('/deploy', async (req,res)=>{
     `REDIS_CLIENT=${process.env.BUILD_REDIS_URL || 'redis://host.docker.internal:6379'}`
 ],
         HostConfig: { AutoRemove: true }
-    }).then(function (container){
-        console.log('Spawned container:', container.id);
-        return container.start();
-    }).catch(function(err) {
+    }).then(async function (container){
+        const waitPromise = container.wait({ condition: 'next-exit' });
+        await container.start();
+        await prisma.deployment.update({
+            where: { id: deployment.id },
+            data: { status: 'INPROGRESS' }
+        });
+        const result = await waitPromise;
+        await prisma.deployment.update({
+            where: { id: deployment.id },
+            data: { status: result.StatusCode === 0 ? 'READY' : 'FAIL' }
+        });
+    }).catch(async function(err) {
         console.log(err);
+        await prisma.deployment.update({
+            where: { id: deployment.id },
+            data: { status: 'FAIL' }
+        }).catch(() => {});
     });
     
     return res.json({ status: 'queued', data: { deploymentid: deployment.id,projectSlug: project.subDomain, url: `http://${project.subDomain}.localhost:8001` } });
 })
+
+app.get('/projects', async (req, res) => {
+    const projects = await prisma.project.findMany({
+        include: { Deployment: true }
+    });
+    return res.json({ status: 'success', data: { projects } });
+});
+
+app.get('/deployments/:id', async (req, res) => {
+    const deployment = await prisma.deployment.findUnique({
+        where: { id: req.params.id },
+        include: { project: true }
+    });
+    if (!deployment) {
+        return res.status(404).json({ error: 'Deployment not found' });
+    }
+    return res.json({ status: 'success', data: { deployment } });
+});
 
 
 
