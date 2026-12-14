@@ -1,5 +1,6 @@
 node_modules/
 .env
-build-server/output/
+builder/output/
+api-server/
 .claude/
 *.log

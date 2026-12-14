@@ -1,8 +1,8 @@
 
 services:
-  api-server:
+  api:
     build: 
-      context: ./api-server
+      context: ./api
     depends_on:
       redis-server:
         condition: service_started
@@ -16,10 +16,10 @@ services:
       - REDIS_CLIENT=redis://redis-server:6379
       - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/kdeploy
 
-  build-server:
-    image: build-server
+  builder:
+    image: kdeploy-builder
     build:
-      context: ./build-server
+      context: ./builder
     profiles:
       - worker
     environment:
@@ -29,9 +29,9 @@ services:
       - S3_SECRET_KEY=minioadmin
       - REDIS_CLIENT=redis-server
       
-  reverse-proxy:
+  proxy:
     build: 
-      context: ./reverse-proxy
+      context: ./proxy
     ports:
       - "8001:8001"
     environment:

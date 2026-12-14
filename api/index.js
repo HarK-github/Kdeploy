@@ -87,7 +87,7 @@ app.post('/deploy', async (req,res)=>{
     }); 
     const docker = new Docker();
     docker.createContainer({
-        Image: 'build-server',
+        Image: 'kdeploy-builder',
         Env: [
     `GIT_REPO_URL=${project.gitURL}`,
     `PROJECT_ID=${project.subDomain}`,
