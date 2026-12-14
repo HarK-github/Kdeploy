@@ -1,10 +1,10 @@
 const keys = require('./keys.js')
-const {exec} = require('child_process');
+const {spawn} = require('child_process');
 const fs = require('fs');
 const {S3Client,PutObjectCommand} = require('@aws-sdk/client-s3');
 const path= require('path');
 const mime = require('mime-types')
-const redis = require("redis")
+const redis = require("redis");
 
 const client = redis.createClient({ url:keys.redisClient});
 client.on('error', (err) => console.error('Redis Client Error:', err));
@@ -19,44 +19,54 @@ const s3Client = new S3Client({
     }
 })
 
-const PROJECT_ID = process.env.PROJECT_ID
+const PROJECT_ID = process.env.PROJECT_ID;
+const DEPLOYMENT_ID = process.env.DEPLOYMENT_ID;
+const GIT_REPO_URL = process.env.GIT_REPO_URL;
 
-async function publishLog(log){
-    await client.publish(`log:${PROJECT_ID}`,JSON.stringify({log}));
+async function publishLog(log,stage){
+    await client.publish(`log:${PROJECT_ID}`,JSON.stringify({log,stage,deploymentId:DEPLOYMENT_ID}));
 }
 
 
+function run(cmd,args,options,stage){
+    return new Promise((resolve,reject)=>{
+        const p = spawn(cmd,args,options);
+        
+        p.stderr.on('data',function(error){
+            publishLog(`Err: ${error.toString()}`,stage);
+        })
+
+        p.stdout.on('data',function(data){
+            publishLog(data.toString(),stage);
+        })
+
+        p.on('error', reject);
+        p.on('close', (code) => {
+            if (code === 0) resolve();
+            else reject(new Error(`${cmd} ${args[0]} exited with code ${code}`));
+        });
+    })
+}
 async function init() {
     await client.connect(); 
 
-    publishLog("Executing script.js");
-
     const outDirPath = path.join(__dirname,'output')
-
-    const p = exec(`cd ${outDirPath} && npm install && npm run build`);
-
-    p.stdout.on('data',function(data){
-        publishLog(data.toString());
-    })
-
-    p.stderr.on('data',function(error){
-        publishLog(`Err: ${error.toString()}`);
-    })
-
-    p.on('close',async function(code){
+ 
+    
+     
         try {
-            if (code !== 0) {
-                console.error(`Build failed with exit code ${code}`);
-                await publishLog(`Err: Build failed with exit code ${code}`);
-                process.exitCode = 1;
-                return;
-            }
-            await publishLog("Build compelte");
-            const distFolderPath = path.join(__dirname,'output','dist');
-        
-            const distFolderContents = fs.readdirSync(distFolderPath,{
-               recursive:true
-            });
+            await publishLog(`Cloning ${GIT_REPO_URL}`, 'clone');
+            await run('git', ['clone', GIT_REPO_URL, outDirPath], {}, 'clone');
+
+            await publishLog('Installing dependencies...', 'install');
+            await run('npm', ['install'], { cwd: outDirPath }, 'install');
+
+            await publishLog('Building project...', 'build');
+            await run('npm', ['run', 'build'], { cwd: outDirPath }, 'build');
+
+            await publishLog('Uploading build files...', 'upload');
+            const distFolderPath = path.join(outDirPath, 'dist');
+            const distFolderContents = fs.readdirSync(distFolderPath, { recursive: true });
 
             for(const filePath of distFolderContents){
                 const fullPath = path.join(distFolderPath, filePath);
@@ -75,15 +85,15 @@ async function init() {
                 await s3Client.send(command);
                 
             }
+            await publishLog(`Upload Complete`,'ready');
         } catch (err) {
             console.error('Upload error:', err);
-            await publishLog(`Err: ${err.message}`);
+            await publishLog(`Err: ${err.message}`,'fail');
             process.exitCode = 1;
         } finally {
             await client.quit();
         }
-
-    })
+ 
 }
 
 init();

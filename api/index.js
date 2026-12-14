@@ -45,6 +45,8 @@ io.on('connection', (socket) => {
     });
 });
 
+
+
 app.use(express.json());
 app.use(cors())
 
@@ -85,6 +87,20 @@ app.post('/deploy', async (req,res)=>{
             status: 'QUEUED'
         }
     }); 
+    io.to(`log:${project.subDomain}`).emit('status', {
+        deploymentId: deployment.id,
+        status: 'QUEUED',
+    });
+    async function updateStatus(status) {
+        await prisma.deployment.update({
+            where: { id: deployment.id },
+            data: { status },
+        });
+        io.to(`log:${project.subDomain}`).emit('status', {
+            deploymentId: deployment.id,
+            status,
+        });
+    }
     const docker = new Docker();
     docker.createContainer({
         Image: 'kdeploy-builder',
@@ -102,21 +118,13 @@ app.post('/deploy', async (req,res)=>{
     }).then(async function (container){
         const waitPromise = container.wait({ condition: 'next-exit' });
         await container.start();
-        await prisma.deployment.update({
-            where: { id: deployment.id },
-            data: { status: 'INPROGRESS' }
-        });
+        await updateStatus('INPROGRESS');
         const result = await waitPromise;
-        await prisma.deployment.update({
-            where: { id: deployment.id },
-            data: { status: result.StatusCode === 0 ? 'READY' : 'FAIL' }
-        });
+        await updateStatus(result.StatusCode === 0 ? 'READY' : 'FAIL');
+
     }).catch(async function(err) {
         console.log(err);
-        await prisma.deployment.update({
-            where: { id: deployment.id },
-            data: { status: 'FAIL' }
-        }).catch(() => {});
+        await updateStatus('FAIL').catch(() => {});
     });
     
     return res.json({ status: 'queued', data: { deploymentid: deployment.id,projectSlug: project.subDomain, url: `http://${project.subDomain}.localhost:8001` } });

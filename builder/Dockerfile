@@ -16,4 +16,4 @@ RUN npm install
 COPY script.js script.js
 COPY keys.js keys.js
 RUN chmod 777 script.js
-ENTRYPOINT [ "sh", "-c", "git clone \"$GIT_REPO_URL\" /home/app/output && exec node script.js" ]
+ENTRYPOINT [ "node","script.js" ]
