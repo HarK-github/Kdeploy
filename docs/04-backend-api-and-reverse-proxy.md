@@ -360,3 +360,24 @@ A common point of confusion: we set `S3_BUCKET`, `S3_ENDPOINT`, and `REDIS_CLIEN
 
 ### 3. `ReferenceError: container is not defined`
 When adding `console.log('Spawned container:', container.id)` for observability, putting it outside the `docker.createContainer(...).then((container) => { ... })` Promise chain threw `ReferenceError: container is not defined` on every `POST /project` call. Moving it inside `.then((container) => { console.log('Spawned container:', container.id); return container.start(); })` fixed it and confirmed container IDs + live `[log:<slug>]` messages in `docker compose logs api-server`.
+
+---
+
+## Part G: Real-Time Status Events, `http.createServer` Wrapping & Frontend Integration (`api/`)
+
+After renaming `api-server` → `api` and `reverse-proxy` → `proxy`, we connected the staged builder logs and instant status events directly to the Next.js frontend:
+
+### 1. Why `express()` → `http.createServer(app)` → `new Server(server)`
+- `const app = express()` is just a request-handler function `(req, res) => ...`, not a server itself (`app.listen(...)` creates a hidden `http.Server` internally).
+- Port `9002` must handle **both** normal REST requests (Express) and WebSocket / `/socket.io/` upgrades (Socket.IO), so we expose `const server = http.createServer(app)` explicitly and pass it to `new Server(server, { cors: { origin: '*' } })`.
+- Inside `io.on('connection', (socket) => ...)`, `io` represents the whole server while `socket` represents one connected browser tab joining a room (`socket.join('log:' + subDomain)`).
+
+### 2. Why `updateStatus('FAIL').catch(() => {})` Uses a Second `.catch()`
+- Inside Docker's `.catch(async (err) => ...)`, `updateStatus('FAIL')` makes a network call to Postgres.
+- If Postgres is also unreachable when Docker fails, an uncaught rejection inside `.catch()` would crash the Node server. Chaining `.catch(() => {})` safely swallows that secondary DB error.
+
+### 3. Live `stage`, `status`, and `files` in the Frontend (`frontend/`)
+- **`api/index.js` `updateStatus(status)`** (scoped inside `app.post('/deploy')`) updates Postgres (`startedAt` on `INPROGRESS`, `finishedAt` on `READY`/`FAIL`) and emits `io.to('log:' + project.subDomain).emit('status', { deploymentId, status, startedAt, finishedAt })`.
+- **`frontend/lib/logs.js` (`parseLog` + `cleanLogLine`):** Maps `stage` directly to pipeline steps (`clone: 0`, `install: 1`, `build: 2`, `upload: 3`, `ready: 4`, `fail: -1`), ignores messages whose `deploymentId` doesn't match the active build, and forwards `files` when present.
+- **`frontend/lib/api.js` (`watchBuild`):** Subscribes to `log:<subDomain>`, calls `catchUp()` via `GET /deployments/:id` once the room join notice arrives (in case an early status was missed before joining), and handles `'message'` (`line`, `step`, `files`) + `'status'` events without 2-second polling loops.
+- **`/workspace` & `/deployments/[id]`:** Display persisted logs, build duration (`startedAt` → `finishedAt`), and the real file count/bundle size in the 3D **Files** panel and deployment header.

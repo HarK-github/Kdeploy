@@ -258,8 +258,8 @@ app.get('/deployments/:id', async (req, res) => {
 ## 6. Remaining DB Features & Why Production Stacks Switch to Kafka
 
 ### What Else We Can Wire Into Postgres / Redis Later
-1. **Persisting Build Logs (`BuildLog` model):** Currently, Redis Pub/Sub only streams logs live—if a user refreshes after a build finishes, past logs aren't stored in Postgres yet. Adding a `BuildLog` model (`id`, `deploymentId`, `log`, `createdAt`) and inserting inside `subscriber.pSubscribe('log:*', ...)` preserves history.
-2. **Custom Domain Routing (`Project.customDomain`):** `api-server` can cache `domain:<customDomain> -> subDomain` in Redis, and `reverse-proxy` can check Redis for `req.hostname` before falling back to `req.hostname.split('.')[0]`.
+1. ~~**Persisting Build Logs (`DeploymentLog` model):**~~ **Implemented** (see Section 8 below).
+2. **Custom Domain Routing (`Project.customDomain`):** `api` can cache `domain:<customDomain> -> subDomain` in Redis, and `proxy` can check Redis for `req.hostname` before falling back to `req.hostname.split('.')[0]`.
 
 ### Architecture Decision: Why Some Tutorials Switch from Redis to Kafka (+ ClickHouse)
 A key architectural question we explored is: *"Why do large-scale Vercel clones switch from Redis Pub/Sub to Kafka?"*
@@ -281,3 +281,46 @@ After all fixes above, running the full stack verified:
 1. `kdeploy-postgres-1` booted healthy on `5432` and `api-server` ran `npx prisma migrate deploy` (`1 migration found in prisma/migrations`).
 2. `POST /project` inserted `viterc-demo` into `Project` (`subDomain: spicy-gentle-student`).
 3. `POST /deploy` inserted a `QUEUED` row into `Deployment`, flipped to `INPROGRESS` while `gallant_swanson` (`build-server`) ran `npm install && vite build`, and automatically flipped to **`READY`** when `build-server` exited `0`.
+
+---
+
+## 8. Persisted Logs (`DeploymentLog`), Timestamps & File Manifest (`api/prisma/schema.prisma`)
+
+To keep logs, build durations, and published file lists available after a build finishes (even across page refreshes), we extended `Deployment` and added `DeploymentLog`:
+
+```prisma
+model Deployment {
+  id         String           @id @default(uuid())
+  project    Project          @relation(fields: [projectId], references: [id])
+  projectId  String           @map("project_id")
+  status     DeploymentStatus @default(NOT_STARTED)
+  files      Json?
+  createdAt  DateTime         @default(now()) @map("created_at")
+  startedAt  DateTime?        @map("started_at")
+  finishedAt DateTime?        @map("finished_at")
+  logs       DeploymentLog[]
+}
+
+model DeploymentLog {
+  id           String     @id @default(uuid())
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  deploymentId String     @map("deployment_id")
+  log          String
+  stage        String?
+  createdAt    DateTime   @default(now()) @map("created_at")
+}
+```
+
+### Key Implementation Details & Gotchas
+1. **Why `npx prisma` Prompted for `prisma@8.0.0-rc.43` Locally:**
+   - When `api/node_modules` wasn't installed on the host machine yet, running `npx prisma migrate dev` tried to download the latest Prisma (`8.0.0-rc.43`).
+   - Running `npm install` inside `api/` first installs the pinned Prisma 6 (`^6.19.3`) from `api/package.json`, allowing `npx prisma migrate dev --name add_logs_timestamps_files` to run cleanly against Postgres `5432`.
+2. **Sequential Log Saving (`saving = saving.then(...)`):**
+   - Redis Pub/Sub delivers log lines rapidly. In `api/index.js`, `saveLog(message)` chains onto a `saving` Promise (`saving = saving.then(() => saveLog(message)).catch(...)`) so `DeploymentLog` rows are inserted in the exact order they were printed.
+3. **3-Level Log & Data Separation:**
+   - **Across projects:** Separate Redis channels `log:<subDomain>` matched by `pSubscribe('log:*', (message, channel) => ...)`.
+   - **Across deploys of the same project:** `deploymentId` inside every JSON payload separates builds in Postgres (`where: { id: deploymentId }`) and lets `parseLog` on the frontend drop stray logs from older deploys.
+   - **Inside each message:** JSON keys (`log`, `stage`, `files`) keep text logs (`DeploymentLog`) separate from the uploaded file manifest (`Deployment.files`) without needing to filter log text.
+4. **Updated Read Queries:**
+   - `GET /projects` orders `Deployment` by `createdAt: 'desc'` so `deployments[0]` is always the newest deployment.
+   - `GET /deployments/:id` includes `logs: { orderBy: { createdAt: 'asc' } }` alongside `project` and `files`.

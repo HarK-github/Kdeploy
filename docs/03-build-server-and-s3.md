@@ -387,3 +387,19 @@ ENTRYPOINT [ "sh", "-c", "git clone \"$GIT_REPO_URL\" /home/app/output && exec n
    - **Final Solution:** `api-server` now passes `S3_BUCKET`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and `REDIS_CLIENT` explicitly in `docker.createContainer({ Env: [...] })`, and `build-server/script.js` also uses `keys.redisClient` (with `REDIS_CLIENT=redis://host.docker.internal:6379`) and `await client.quit()` after the upload loop so the container exits with code `0` and auto-removes cleanly.
 3. **End-to-End Verification Result:**
    - Verified `viterc.git` cloned, built 36 modules in `6.28s`, streamed all logs via Redis (`[log:test-project]`), uploaded all 5 `dist/` files to MinIO (`build-bucket/__outputs/test-project/*`), and served HTTP `200` at `http://test-project.localhost:8001`.
+
+---
+
+## 11. Staged Execution (`spawn`) & Published File Manifest (`builder/`)
+
+After renaming `build-server` → `builder`, we upgraded the runner from a single shell command to structured, per-stage execution:
+
+1. **Moved `git clone` into `builder/script.js`:**
+   - `builder/Dockerfile` now uses `ENTRYPOINT [ "node", "script.js" ]` so `script.js` connects to Redis *before* cloning and streams `clone` logs live too.
+   - Replaced `exec('cd output && npm install && npm run build')` with a Promise-based `run(cmd, args, options, stage)` helper built on `spawn()`. Using `spawn` avoids shell-quoting issues with `GIT_REPO_URL` and lets us emit explicit stages: `'clone'` → `'install'` → `'build'` → `'upload'` → `'ready'` (or `'fail'`).
+   - Added `p.on('error', reject)` inside `run()` so binary spawn errors reject cleanly, and placed `'ready'` at the end of `try` (never in `finally`, which also runs on failure).
+
+2. **Sending the `files` manifest without `exec` or extra S3 reads:**
+   - Why not `docker exec`? Containers launch with `AutoRemove: true` and vanish the instant a build exits.
+   - Why not have `api/` call S3 `ListObjectsV2` on every page load? `builder/script.js` already calls `fs.lstatSync(fullPath)` while walking `dist/` to upload to MinIO, so recording `{ path: filePath.replace(/\\/g, '/'), size: stat.size }` costs zero extra I/O and keeps `api/` free of `@aws-sdk/client-s3`.
+   - On completion, `builder/script.js` attaches `files` to the `'ready'` Redis payload (`publishLog('Upload Complete', 'ready', { files })`), keeping `files` cleanly separated from log text as its own JSON key.
