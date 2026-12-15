@@ -72,19 +72,15 @@ The container's exit code decides the result, so a failed clone, install, build 
 
 You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and Node.js 20.9 or newer.
 
-**1. Build the image that deployments run in**
-
-```sh
-docker compose build builder
-```
-
-**2. Start the backend.** This also creates the database tables and the storage bucket.
+**1. Start the backend.** This builds `harshkkk/kdeploy-api`, `harshkkk/kdeploy-builder`, and `harshkkk/kdeploy-proxy`, and initializes the database tables and storage bucket:
 
 ```sh
 docker compose up -d --build
 ```
 
-**3. Start the frontend**
+*(Or pull the prebuilt images published under `harshkkk/` with `docker compose pull && docker compose up -d`.)*
+
+**2. Start the frontend**
 
 ```sh
 cd frontend
@@ -96,7 +92,20 @@ Open [localhost:3000](http://localhost:3000), choose **New project**, and paste 
 
 The repository needs a `package.json` at its root, and `npm run build` must write a static site to `dist/`. A standard Vite app works as it is.
 
-After changing anything in `builder/`, run step 1 again.
+## Put it on a server
+
+You need a Linux server with [Docker](https://docs.docker.com/engine/install/), and ports 3000, 8001 and 9002 open in its firewall.
+
+> **There's no login yet.** Anyone who can reach port 3000 or 9002 can run code on your server. Allow those two ports only from your own IP address. Port 8001 serves the deployed sites and can be open to everyone.
+
+```sh
+git clone https://github.com/HarK-github/Kdeploy.git
+cd Kdeploy
+cp .env.example .env   # then fill in your address and passwords
+docker compose up -d --build
+```
+
+Open `http://<SITE_DOMAIN>:3000`. Sites are served at `http://<slug>.<SITE_DOMAIN>:8001`. If you change `SITE_DOMAIN`, run the last command again.
 
 ## API
 
@@ -119,16 +128,16 @@ socket.on('status', (event) => console.log(event)); // { deploymentId, status, s
 
 ## Limits
 
-Kdeploy is built to run on your own computer. **Don't put it on the public internet as it is:**
+**Don't open the dashboard or API to the whole internet:**
 
-- There are no user accounts, and the storage and database use default passwords.
+- There are no user accounts.
 - The API controls Docker through its socket, and builds run whatever code the repository contains.
 
 It also has these limits for now:
 
 - Only public repositories that build to static files are supported.
 - Client-side routes such as `/about` return an error when opened directly.
-- On Linux without Docker Desktop, build containers can't find `host.docker.internal` without extra setup.
+- Traffic isn't encrypted (plain HTTP).
 
 ## Build notes
 

@@ -1,0 +1,59 @@
+name: Build and Push Docker Images
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check backend syntax
+        run: |
+          node --check api/index.js
+          node --check builder/script.js
+          node --check builder/keys.js
+          node --check proxy/index.js
+          node --check proxy/keys.js
+
+      - name: Test and build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          node --test lib/logs.test.mjs
+          npm run build
+
+  docker:
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, builder, proxy]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME || 'harshkkk' }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push harshkkk/kdeploy-${{ matrix.service }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: |
+            harshkkk/kdeploy-${{ matrix.service }}:latest
+            harshkkk/kdeploy-${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
