@@ -24,6 +24,7 @@ const subscriber = client.duplicate();
 subscriber.on('error', (err) => console.error('Subscriber Error:', err));
 
 const PORT = 9002
+const BUILDER_IMAGE = process.env.BUILDER_IMAGE || 'harshkkk/kdeploy-builder:latest';
 
 let saving = Promise.resolve();
 
@@ -120,7 +121,7 @@ app.post('/deploy', async (req,res)=>{
     }
     const docker = new Docker();
     docker.createContainer({
-        Image: 'kdeploy-builder',
+        Image: BUILDER_IMAGE,
         Env: [
     `GIT_REPO_URL=${project.gitURL}`,
     `PROJECT_ID=${project.subDomain}`,
@@ -131,7 +132,7 @@ app.post('/deploy', async (req,res)=>{
     `S3_SECRET_KEY=${process.env.S3_SECRET_KEY || 'minioadmin'}`,
     `REDIS_CLIENT=${process.env.BUILD_REDIS_URL || 'redis://host.docker.internal:6379'}`
 ],
-        HostConfig: { AutoRemove: true }
+        HostConfig: { AutoRemove: true, NetworkMode: process.env.BUILD_NETWORK }
     }).then(async function (container){
         const waitPromise = container.wait({ condition: 'next-exit' });
         await container.start();
@@ -144,7 +145,7 @@ app.post('/deploy', async (req,res)=>{
         await updateStatus('FAIL').catch(() => {});
     });
     
-    return res.json({ status: 'queued', data: { deploymentid: deployment.id,projectSlug: project.subDomain, url: `http://${project.subDomain}.localhost:8001` } });
+    return res.json({ status: 'queued', data: { deploymentid: deployment.id,projectSlug: project.subDomain, url: `http://${project.subDomain}.${process.env.SITE_DOMAIN || 'localhost'}:8001` } });
 })
 
 app.get('/projects', async (req, res) => {

@@ -1,9 +1,11 @@
 import { io } from 'socket.io-client';
 import { parseLog } from './logs';
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9002';
+const SITE_DOMAIN = process.env.NEXT_PUBLIC_SITE_DOMAIN || 'localhost';
 
-export const siteHost = (subDomain) => `${subDomain}.localhost:8001`;
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || `http://${SITE_DOMAIN}:9002`;
+
+export const siteHost = (subDomain) => `${subDomain}.${SITE_DOMAIN}:8001`;
 export const siteUrl = (subDomain) => `http://${siteHost(subDomain)}`;
 
 export const STATUS = {
