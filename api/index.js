@@ -25,16 +25,27 @@ subscriber.on('error', (err) => console.error('Subscriber Error:', err));
 
 const PORT = 9002
 
+let saving = Promise.resolve();
+
+async function saveLog(message) {
+    const { deploymentId, log, stage, files } = JSON.parse(message);
+    await prisma.deployment.update({
+        where: { id: deploymentId },
+        data: { files, logs: { create: { log, stage } } },
+    });
+}
+
 async function initRedis() {
     await client.connect();
     await subscriber.connect();
     await subscriber.pSubscribe('log:*', (message, channel) => {
         console.log(`[${channel}]`, message);
         io.to(channel).emit('message', message);
+        // One at a time, so logs are saved in the order they were printed.
+        saving = saving.then(() => saveLog(message)).catch((err) => console.error('Save log error:', err));
     });
 }
 
- 
 initRedis();
 
 
@@ -92,13 +103,19 @@ app.post('/deploy', async (req,res)=>{
         status: 'QUEUED',
     });
     async function updateStatus(status) {
-        await prisma.deployment.update({
+        const data = { status };
+        if (status === 'INPROGRESS') data.startedAt = new Date();
+        if (status === 'READY' || status === 'FAIL') data.finishedAt = new Date();
+
+        const updated = await prisma.deployment.update({
             where: { id: deployment.id },
-            data: { status },
+            data,
         });
         io.to(`log:${project.subDomain}`).emit('status', {
             deploymentId: deployment.id,
             status,
+            startedAt: updated.startedAt,
+            finishedAt: updated.finishedAt,
         });
     }
     const docker = new Docker();
@@ -132,7 +149,11 @@ app.post('/deploy', async (req,res)=>{
 
 app.get('/projects', async (req, res) => {
     const projects = await prisma.project.findMany({
-        include: { Deployment: true }
+        include: {
+            Deployment: {
+                orderBy: { createdAt: 'desc' },
+            },
+        },
     });
     return res.json({ status: 'success', data: { projects } });
 });
@@ -140,7 +161,10 @@ app.get('/projects', async (req, res) => {
 app.get('/deployments/:id', async (req, res) => {
     const deployment = await prisma.deployment.findUnique({
         where: { id: req.params.id },
-        include: { project: true }
+        include: {
+            project: true,
+            logs: { orderBy: { createdAt: 'asc' } },
+        },
     });
     if (!deployment) {
         return res.status(404).json({ error: 'Deployment not found' });

@@ -30,11 +30,24 @@ enum DeploymentStatus{
   NOT_STARTED
 }
 
-model Deployment{
-  id String @id @default(uuid())
-  project Project @relation(fields: [projectId],references: [id])
-  projectId String @map("project_id")
-  status DeploymentStatus @default(NOT_STARTED)
+model Deployment {
+  id         String           @id @default(uuid())
+  project    Project          @relation(fields: [projectId], references: [id])
+  projectId  String           @map("project_id")
+  status     DeploymentStatus @default(NOT_STARTED)
+  files      Json?
+  createdAt  DateTime         @default(now()) @map("created_at")
+  startedAt  DateTime?        @map("started_at")
+  finishedAt DateTime?        @map("finished_at")
+  logs       DeploymentLog[]
 }
 
+model DeploymentLog {
+  id           String     @id @default(uuid())
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  deploymentId String     @map("deployment_id")
+  log          String
+  stage        String?
+  createdAt    DateTime   @default(now()) @map("created_at")
+}
  
