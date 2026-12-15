@@ -23,8 +23,8 @@ const PROJECT_ID = process.env.PROJECT_ID;
 const DEPLOYMENT_ID = process.env.DEPLOYMENT_ID;
 const GIT_REPO_URL = process.env.GIT_REPO_URL;
 
-async function publishLog(log,stage){
-    await client.publish(`log:${PROJECT_ID}`,JSON.stringify({log,stage,deploymentId:DEPLOYMENT_ID}));
+async function publishLog(log,stage,extra={}){
+    await client.publish(`log:${PROJECT_ID}`,JSON.stringify({log,stage,deploymentId:DEPLOYMENT_ID,...extra}));
 }
 
 
@@ -67,10 +67,12 @@ async function init() {
             await publishLog('Uploading build files...', 'upload');
             const distFolderPath = path.join(outDirPath, 'dist');
             const distFolderContents = fs.readdirSync(distFolderPath, { recursive: true });
+            const files = [];
 
             for(const filePath of distFolderContents){
                 const fullPath = path.join(distFolderPath, filePath);
-                if (fs.lstatSync(fullPath).isDirectory()) continue;
+                const stat = fs.lstatSync(fullPath);
+                if (stat.isDirectory()) continue;
 
                 const fileStream = fs.createReadStream(fullPath);
                 const s3Key = `__outputs/${PROJECT_ID}/${filePath}`;
@@ -83,9 +85,10 @@ async function init() {
                 })
 
                 await s3Client.send(command);
+                files.push({ path: filePath.replace(/\\/g, '/'), size: stat.size });
                 
             }
-            await publishLog(`Upload Complete`,'ready');
+            await publishLog(`Upload Complete`,'ready',{ files });
         } catch (err) {
             console.error('Upload error:', err);
             await publishLog(`Err: ${err.message}`,'fail');
