@@ -803,3 +803,47 @@ a.status:hover { text-decoration: underline; text-underline-offset: 3px; }
   html { scroll-behavior: auto; }
   * { animation: none !important; transition: none !important; }
 }
+
+/* Preview of a site built in the browser */
+.preview {
+  display: block; /* stays visible in the page when it isn't expanded */
+  position: relative;
+  width: 100%;
+  height: 420px;
+  margin: 16px 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+}
+.preview:popover-open { position: fixed; inset: 0; height: 100%; margin: 0; border-radius: 0; }
+.preview iframe { display: block; width: 100%; height: 100%; border: 0; }
+.preview-expand { position: absolute; top: 12px; right: 24px; background: rgba(11, 15, 27, .88); color: var(--text); }
+.preview-expand::after { content: "Expand"; }
+.preview:popover-open .preview-expand::after { content: "Close"; }
+.preview-badge {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(255, 255, 255, .3);
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(4, 6, 12, .5);
+  cursor: pointer;
+}
+
+/* Ready-made projects under the New project form */
+.examples { margin-top: 32px; }
+.examples h2 { font-size: 14px; line-height: 20px; text-align: center; }
+.examples ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.examples button { width: 100%; padding: 10px 12px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 8px; background: rgba(8, 11, 20, .72); color: #fff; text-align: left; cursor: pointer; }
+.examples button:hover { border-color: #fff; }
+.examples button:disabled { opacity: .45; cursor: not-allowed; }
+.examples strong, .examples span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.examples strong { font-weight: 500; }
+.examples span { color: var(--muted); font: 400 11px/16px var(--mono); }

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import ProjectForm from '@/components/ProjectForm';
 import Wave from '@/components/Wave';
+import { ONLINE } from '@/lib/config';
 import { createProject, deploy, openDeploymentTab, prepareDeploymentTab } from '@/lib/api';
 
 export default function NewProject() {
@@ -13,6 +14,7 @@ export default function NewProject() {
   const [deploymentId, setDeploymentId] = useState(null);
 
   async function launch(name, gitURL) {
+    if (ONLINE) return router.push(`/workspace?build=${(await createProject(name, gitURL)).id}`);
     const tab = prepareDeploymentTab();
     try {
       if (created.current?.name !== name || created.current?.gitURL !== gitURL) {
@@ -33,8 +35,8 @@ export default function NewProject() {
       <Wave />
       <div className="launch-body">
         <h1>New project</h1>
-        <p className="lede">Connect a public repository and launch an isolated container build.</p>
-        <ProjectForm onLaunch={launch} cancel={<Link href="/projects" className="btn btn-quiet">Cancel</Link>} />
+        <p className="lede">Connect a public repository and launch {ONLINE ? 'a build in your browser' : 'an isolated container build'}.</p>
+        <ProjectForm onLaunch={launch} showExamples={ONLINE} cancel={<Link href="/projects" className="btn btn-quiet">Cancel</Link>} />
         {deploymentId && (
           <p className="note links">
             Deployment started.{' '}

@@ -1,26 +1,30 @@
 'use client';
 
 import { useState } from 'react';
+import { EXAMPLES } from '@/lib/browserProjects';
 
 // onLaunch(name, gitURL) may throw; the message is shown and the fields are kept.
-export default function ProjectForm({ onLaunch, cancel }) {
+export default function ProjectForm({ onLaunch, cancel, showExamples }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
+  async function launch(name, gitURL, form) {
     setBusy(true);
     setError('');
     try {
-      await onLaunch(data.get('name').trim(), data.get('gitURL').trim());
-      form.reset();
+      await onLaunch(name, gitURL);
+      form?.reset();
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    launch(data.get('name').trim(), data.get('gitURL').trim(), event.currentTarget);
   }
 
   return (
@@ -46,6 +50,21 @@ export default function ProjectForm({ onLaunch, cancel }) {
         {cancel}
         <button className="btn btn-light" disabled={busy}>{busy ? 'Starting…' : 'Deploy'}</button>
       </div>
+      {showExamples && (
+        <div className="examples">
+          <h2>Or run a ready-made project</h2>
+          <ul>
+            {EXAMPLES.map(({ name, text, gitURL }) => (
+              <li key={name}>
+                <button type="button" disabled={busy} onClick={() => launch(name, gitURL)}>
+                  <strong>{text}</strong>
+                  <span>{gitURL.replace('https://github.com/', '')}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </form>
   );
 }

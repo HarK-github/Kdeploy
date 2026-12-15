@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import BuildProgress from '@/components/BuildProgress';
+import SitePreview from '@/components/SitePreview';
 import ProjectForm from '@/components/ProjectForm';
 import Wave from '@/components/Wave';
 import Workspace3D from '@/components/Workspace3D';
@@ -19,7 +20,10 @@ import {
   STATUS,
   watchBuild,
 } from '@/lib/api';
-import { PARTS, SAMPLE_OUTPUT, SAMPLE_PROJECTS, sampleProject, STEP_PART } from '@/lib/architecture';
+import { PARTS, STEP_PART } from '@/lib/architecture';
+import { buildInBrowser, downloadSite, inlineSite, stopBuild } from '@/lib/browserBuild';
+import { createBrowserProject, EXAMPLE_PROJECT, loadBrowserProjects } from '@/lib/browserProjects';
+import { ONLINE } from '@/lib/config';
 import { cleanLogLine } from '@/lib/logs';
 
 function withStatus(project) {
@@ -36,8 +40,6 @@ function withStatus(project) {
   };
 }
 
-const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-
 export default function Workspace() {
   const router = useRouter();
   const controlRef = useRef(null);
@@ -45,10 +47,11 @@ export default function Workspace() {
   const logRef = useRef(null);
   const tabsRef = useRef(null);
   const followingRef = useRef(false); // the view follows a build until you pick a part yourself
+  const previewRef = useRef(null);
   const stopRef = useRef(null); // stops watching the running build
 
-  const [projects, setProjects] = useState(SAMPLE_PROJECTS);
-  const [projectId, setProjectId] = useState(SAMPLE_PROJECTS[0].id);
+  const [projects, setProjects] = useState([EXAMPLE_PROJECT]);
+  const [projectId, setProjectId] = useState(EXAMPLE_PROJECT.id);
   const [apiOnline, setApiOnline] = useState(false);
   const [selectedPart, setSelectedPart] = useState('all');
   const [buildStep, setBuildStep] = useState(-1);
@@ -60,17 +63,27 @@ export default function Workspace() {
   const part = PARTS.find((p) => p.id === selectedPart);
 
   useEffect(() => {
+    let active = true;
     getProjects()
       .then((list) => {
-        setApiOnline(true);
+        if (!active) return;
+        setApiOnline(!ONLINE);
         if (list.length === 0) return;
         const normalized = list.map(withStatus);
         setProjects(normalized);
         setProjectId(normalized[0].id);
         if (normalized[0].deploymentId) loadSavedLogs(normalized[0].deploymentId, normalized[0].id);
+        const wanted = normalized.find((p) => p.browser && p.id === new URLSearchParams(location.search).get('build'));
+        if (!wanted) return;
+        window.history.replaceState(null, '', '/workspace'); // so a refresh doesn't build again
+        setProjectId(wanted.id);
+        runBrowserBuild(wanted);
       })
-      .catch(() => {}); // offline: keep the samples
-    return () => stopRef.current?.();
+      .catch(() => active && setProjects(loadBrowserProjects())); // no API: build in the browser
+    return () => {
+      active = false;
+      stopRef.current?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -82,6 +95,10 @@ export default function Workspace() {
     const tab = tabs.querySelector('[aria-pressed="true"]');
     tabs.scrollTo({ left: tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2, behavior: 'smooth' });
   }, [selectedPart]);
+
+  useEffect(() => {
+    if (project.preview) previewRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [project.preview]);
 
   function pickPart(id) {
     followingRef.current = false;
@@ -128,39 +145,35 @@ export default function Workspace() {
     const ready = status === 'READY';
     setBuildStep(-1);
     setBuildResult(status);
-    if (ready) {
-      const sampleFiles = target.sample
-        ? [
-            { path: 'index.html', size: 1240 },
-            { path: 'assets/index.js', size: 48200 },
-            { path: 'assets/index.css', size: 6410 },
-          ]
-        : undefined;
-      updateProject(target.id, sampleFiles ? { status, live: true, files: sampleFiles } : { status, live: true });
-    } else {
-      updateProject(target.id, { status });
-    }
+    updateProject(target.id, ready ? { status, live: true } : { status });
     follow(ready ? 'site' : 'build');
     setBusy(false);
   }
 
-  async function runSampleBuild(target) {
+  async function runBrowserBuild(target) {
     startBuild(target);
-    await wait(1100);
-    updateProject(target.id, { status: 'INPROGRESS' });
-    for (const [step, output] of SAMPLE_OUTPUT.entries()) {
-      goToStep(step);
-      for (const line of output(target)) {
-        await wait(650);
-        if (target.fails && line === 'Build complete') {
-          print('Build failed: exit code 1');
-          return finishBuild(target, 'FAIL');
-        }
+    updateProject(target.id, { status: 'INPROGRESS', preview: '', built: null });
+    stopRef.current = stopBuild;
+    let files;
+    try {
+      files = await buildInBrowser(target.gitURL, ({ line, step }) => {
         print(line);
-      }
+        goToStep(step);
+      });
+    } catch (err) {
+      print(`Error: ${err.message}`);
+      finishBuild(target, 'FAIL');
+      return;
+    } finally {
+      stopBuild();
     }
-    await wait(800);
+    updateProject(target.id, { built: files, files: files.map((f) => ({ path: f.path, size: f.contents.length })) });
     finishBuild(target, 'READY');
+    try {
+      updateProject(target.id, { preview: inlineSite(files) });
+    } catch (err) {
+      print(`Error: ${err.message}`);
+    }
   }
 
   async function runBuild(target, tab) {
@@ -202,7 +215,7 @@ export default function Workspace() {
   }
 
   function handleDeploy() {
-    if (project.sample) runSampleBuild(project);
+    if (project.browser) runBrowserBuild(project);
     else runBuild(project, prepareDeploymentTab());
   }
 
@@ -218,13 +231,12 @@ export default function Workspace() {
         throw err;
       }
     } else {
-      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'my-site';
-      created = { ...sampleProject(slug, gitURL), id: `sample-${Date.now()}` };
+      created = createBrowserProject(name, gitURL);
     }
-    setProjects((previous) => [created, ...previous.filter((p) => p.sample === created.sample)]);
+    setProjects((previous) => [created, ...previous.filter((p) => p.browser === created.browser && p.id !== created.id)]);
     setProjectId(created.id);
     dialogRef.current.close();
-    if (created.sample) runSampleBuild(created);
+    if (created.browser) runBrowserBuild(created);
     else runBuild(created, tab);
   }
 
@@ -233,7 +245,7 @@ export default function Workspace() {
     setProjectId(next.id);
     setBuildResult('');
     setLogs(`Press Deploy to build ${next.name}.`);
-    if (!next.sample && next.deploymentId) {
+    if (next.deploymentId) {
       loadSavedLogs(next.deploymentId, next.id);
     }
   }
@@ -267,7 +279,7 @@ export default function Workspace() {
               </select>
 
               <span className={`status ${project.status}`} role="status">
-                {STATUS[project.status]}
+                {project.browser && project.live && project.status === 'READY' ? 'Built' : STATUS[project.status]}
               </span>
 
               {project.deploymentId && (
@@ -281,7 +293,13 @@ export default function Workspace() {
                 </Link>
               )}
 
-              {!project.sample && project.live && (
+              {project.built && (
+                <button type="button" className="btn btn-small btn-soft" onClick={() => downloadSite(project.built, project.name)}>
+                  Download site
+                </button>
+              )}
+
+              {!project.browser && project.live && (
                 <a
                   href={siteUrl(project.subDomain)}
                   target="_blank"
@@ -392,6 +410,9 @@ export default function Workspace() {
                 <p>{part.text(project)}</p>
                 <code>{part.code(project)}</code>
               </div>
+              <div ref={previewRef}>
+                {project.preview && <SitePreview html={project.preview} name={project.name} />}
+              </div>
               <pre className="log" ref={logRef} tabIndex={0} aria-label="Build output">
                 {logs}
               </pre>
@@ -401,7 +422,7 @@ export default function Workspace() {
               Drag an object to move it, or drag the space to turn it.{' '}
               {apiOnline
                 ? 'Connected to API on :9002. Deploys open in a new page.'
-                : 'Showing sample projects and simulated 3D builds (start API on :9002 for live builds).'}
+                : 'Builds run in this browser tab. Nothing is published.'}
             </p>
           </section>
         </main>
@@ -413,6 +434,7 @@ export default function Workspace() {
           <h2 id="workspace-dialog-title">New project</h2>
           <ProjectForm
             onLaunch={handleCreate}
+            showExamples={!apiOnline}
             cancel={
               <button type="button" className="btn btn-quiet" onClick={() => dialogRef.current.close()}>
                 Cancel

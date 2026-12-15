@@ -86,7 +86,7 @@ const SHAPES = {
 
 function getLabelText(id, project) {
   if (id === 'repo') return repoSlug(project.gitURL);
-  if (id === 'site') return siteHost(project.subDomain);
+  if (id === 'site') return project.browser ? 'Preview' : siteHost(project.subDomain);
   return PARTS.find((part) => part.id === id).name;
 }
 
