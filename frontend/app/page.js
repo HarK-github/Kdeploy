@@ -106,27 +106,6 @@ export default function Home() {
           </ul>
         </section>
 
-        <section className="band">
-          <h2>Predictable container concurrency as your team ships.</h2>
-          <ul className="columns">
-            <li>
-              <h3>Hobby</h3>
-              <p className="price">$0</p>
-              <p>1 concurrent container, 7-day log archive, subdomain routing</p>
-            </li>
-            <li>
-              <h3>Pro</h3>
-              <p className="price">$29</p>
-              <p>5 concurrent containers, 30-day log archive, custom subdomains and instant rollbacks</p>
-            </li>
-            <li>
-              <h3>Scale</h3>
-              <p className="price">$99</p>
-              <p>20 concurrent containers, 365-day log retention, dedicated warm pool and priority routing</p>
-            </li>
-          </ul>
-        </section>
-
         <section className="band" id="faq">
           <h2>Runtime mechanics.</h2>
           <div className="faq">

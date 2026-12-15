@@ -343,7 +343,6 @@ button, input, select { font: inherit; color: inherit; }
 }
 .columns p { max-width: 270px; margin: 2px auto 0; color: var(--muted); }
 .columns code { display: inline-block; margin-top: 8px; color: var(--sky); font: 400 11px/16px var(--mono); }
-.columns .price { color: var(--text); font-size: 28px; line-height: 32px; letter-spacing: -.84px; }
 
 /* Build progress: still dots that scatter only at the front, led by the ship */
 .progress { position: relative; margin-top: 24px; }
