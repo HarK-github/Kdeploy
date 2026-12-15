@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inferStep, parseLog } from './logs.js';
+import { parseLog } from './logs.js';
 
-test('parseLog cleans real logs and ignores other messages', () => {
-  assert.equal(parseLog('{"log":"Err: \\u001b[32mdone\\u001b[39m\\n"}'), 'done');
-  assert.equal(parseLog('Joined log:my-site'), '');
-  assert.equal(parseLog('{}'), '');
+const message = (data) => JSON.stringify({ log: 'hello', stage: 'clone', deploymentId: 'a', ...data });
+
+test('parseLog cleans the line and turns the stage into a step', () => {
+  assert.deepEqual(parseLog(message({ log: 'Err: \u001b[32mdone\u001b[39m\n', stage: 'build' }), 'a'), { line: 'done', step: 2, files: undefined });
+  const files = [{ path: 'index.html', size: 5 }];
+  assert.deepEqual(parseLog(message({ stage: 'ready', files }), 'a'), { line: 'hello', step: 4, files });
+  assert.equal(parseLog(message({ stage: 'fail' }), 'a').step, -1);
 });
 
-test('inferStep follows a build and never goes back', () => {
-  const lines = ['Executing script.js', 'added 142 packages', '> vite build', 'dist/index.html', 'added late', 'hello'];
-  let step = 0;
-  assert.deepEqual(lines.map((line) => (step = inferStep(line, step))), [1, 1, 2, 3, 3, 3]);
+test('parseLog ignores other builds, blank lines and the join notice', () => {
+  assert.equal(parseLog(message({ deploymentId: 'b' }), 'a'), null);
+  assert.equal(parseLog(message({ log: '\n' }), 'a'), null);
+  assert.equal(parseLog('Joined log:my-site', 'a'), null);
 });

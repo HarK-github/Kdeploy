@@ -232,7 +232,7 @@ button, input, select { font: inherit; color: inherit; }
   flex: 1;
   min-height: 280px;
 }
-.space-bar, .space-zoom, .scroll-cue {
+.space-zoom, .scroll-cue {
   position: absolute;
   display: flex;
   align-items: center;
@@ -240,10 +240,16 @@ button, input, select { font: inherit; color: inherit; }
   pointer-events: auto;
 }
 .space-bar {
-  top: 14px;
+  position: fixed;
+  top: 75px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: min(100% - 2 * var(--gutter), 1184px);
+  pointer-events: auto;
   flex-wrap: wrap;
 }
 .space-bar .status { margin-right: auto; }

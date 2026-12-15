@@ -3,13 +3,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { io } from 'socket.io-client';
 import BuildProgress from '@/components/BuildProgress';
 import ProjectForm from '@/components/ProjectForm';
 import Wave from '@/components/Wave';
 import Workspace3D from '@/components/Workspace3D';
 import {
-  API_URL,
   createProject,
   currentDeployment,
   deploy,
@@ -19,18 +17,22 @@ import {
   prepareDeploymentTab,
   siteUrl,
   STATUS,
+  watchBuild,
 } from '@/lib/api';
 import { PARTS, SAMPLE_OUTPUT, SAMPLE_PROJECTS, sampleProject, STEP_PART } from '@/lib/architecture';
-import { inferStep, parseLog } from '@/lib/logs';
+import { cleanLogLine } from '@/lib/logs';
 
 function withStatus(project) {
-  const { id, status } = currentDeployment(project.Deployment);
+  const deployments = project.Deployment || [];
+  const { id, status } = currentDeployment(deployments);
+  const latestReady = deployments.find((d) => d.status === 'READY');
   return {
     ...project,
     status,
     deploymentId: id,
+    files: Array.isArray(latestReady?.files) ? latestReady.files : null,
     // Separate from status: an older build stays online while a newer one runs or fails.
-    live: Boolean(project.Deployment?.some((d) => d.status === 'READY')),
+    live: Boolean(latestReady),
   };
 }
 
@@ -62,8 +64,10 @@ export default function Workspace() {
       .then((list) => {
         setApiOnline(true);
         if (list.length === 0) return;
-        setProjects(list.map(withStatus));
-        setProjectId(list[0].id);
+        const normalized = list.map(withStatus);
+        setProjects(normalized);
+        setProjectId(normalized[0].id);
+        if (normalized[0].deploymentId) loadSavedLogs(normalized[0].deploymentId, normalized[0].id);
       })
       .catch(() => {}); // offline: keep the samples
     return () => stopRef.current?.();
@@ -94,6 +98,18 @@ export default function Workspace() {
   const updateProject = (id, patch) =>
     setProjects((previous) => previous.map((p) => (p.id === id ? { ...p, ...patch } : p)));
 
+  async function loadSavedLogs(deploymentId, targetProjectId) {
+    const data = await getDeployment(deploymentId).catch(() => null);
+    if (!data) return;
+    if (Array.isArray(data.files)) {
+      updateProject(targetProjectId, { files: data.files });
+    }
+    if (Array.isArray(data.logs) && data.logs.length > 0) {
+      const text = data.logs.map((entry) => cleanLogLine(entry.log)).filter(Boolean).join('\n');
+      if (text) setLogs(text + '\n');
+    }
+  }
+
   function startBuild(target) {
     setBusy(true);
     setBuildResult('');
@@ -112,7 +128,18 @@ export default function Workspace() {
     const ready = status === 'READY';
     setBuildStep(-1);
     setBuildResult(status);
-    updateProject(target.id, ready ? { status, live: true } : { status });
+    if (ready) {
+      const sampleFiles = target.sample
+        ? [
+            { path: 'index.html', size: 1240 },
+            { path: 'assets/index.js', size: 48200 },
+            { path: 'assets/index.css', size: 6410 },
+          ]
+        : undefined;
+      updateProject(target.id, sampleFiles ? { status, live: true, files: sampleFiles } : { status, live: true });
+    } else {
+      updateProject(target.id, { status });
+    }
     follow(ready ? 'site' : 'build');
     setBusy(false);
   }
@@ -151,36 +178,27 @@ export default function Workspace() {
     updateProject(target.id, { deploymentId });
     openDeploymentTab(deploymentId, tab, router);
 
-    let step = 0;
-    let watching = true;
-    const socket = io(API_URL);
-    socket.on('connect', () => socket.emit('subscribe', `log:${target.subDomain}`));
-    socket.on('message', (message) => {
-      const line = parseLog(message);
-      if (!line) return;
-      print(line);
-      step = inferStep(line, step);
-      goToStep(step);
-    });
-
-    const timer = setInterval(async () => {
-      const data = await getDeployment(deploymentId).catch(() => null); // a missed check is retried
-      if (!data || !watching) return;
-      if (data.status !== 'READY' && data.status !== 'FAIL') {
-        updateProject(target.id, { status: data.status });
-        if (data.status === 'INPROGRESS') setBuildStep((previous) => Math.max(previous, 0)); // cloning prints no logs
-        return;
-      }
-      stopRef.current();
-      if (data.status === 'READY') print(`Live at ${siteUrl(target.subDomain)}`);
-      finishBuild(target, data.status);
-    }, 2000);
-
-    stopRef.current = () => {
-      watching = false;
-      clearInterval(timer);
-      socket.disconnect();
-    };
+    stopRef.current = watchBuild(
+      target.subDomain,
+      deploymentId,
+      ({ line, step }) => {
+        print(line);
+        if (step >= 0) goToStep(step);
+      },
+      (status) => {
+        if (status !== 'READY' && status !== 'FAIL') {
+          updateProject(target.id, { status });
+          if (status === 'INPROGRESS') setBuildStep((previous) => Math.max(previous, 0));
+          return;
+        }
+        stopRef.current();
+        if (status === 'READY') print(`Live at ${siteUrl(target.subDomain)}`);
+        finishBuild(target, status);
+      },
+      (files) => {
+        updateProject(target.id, { files });
+      },
+    );
   }
 
   function handleDeploy() {
@@ -215,6 +233,9 @@ export default function Workspace() {
     setProjectId(next.id);
     setBuildResult('');
     setLogs(`Press Deploy to build ${next.name}.`);
+    if (!next.sample && next.deploymentId) {
+      loadSavedLogs(next.deploymentId, next.id);
+    }
   }
 
   return (

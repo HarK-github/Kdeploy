@@ -1,3 +1,6 @@
+import { io } from 'socket.io-client';
+import { parseLog } from './logs';
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9002';
 
 export const siteHost = (subDomain) => `${subDomain}.localhost:8001`;
@@ -39,8 +42,25 @@ export const createProject = async (name, gitURL) =>
 export const deploy = async (projectId) =>
   (await request('/deploy', { projectId })).deploymentid;
 
-// Deployments have no dates, so "current" means: building, then live, then failed, then queued.
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatDuration(startedAt, finishedAt) {
+  if (!startedAt || !finishedAt) return '';
+  const seconds = Math.max(0, Math.round((new Date(finishedAt) - new Date(startedAt)) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  return `${mins}m ${rem}s`;
+}
+
+// The API returns deployments sorted newest-first by createdAt.
 export function currentDeployment(deployments = []) {
+  if (deployments.length > 0 && deployments[0].createdAt) return deployments[0];
   for (const status of ['INPROGRESS', 'READY', 'FAIL', 'QUEUED']) {
     const match = deployments.find((d) => d.status === status);
     if (match) return match;
@@ -60,4 +80,36 @@ export function openDeploymentTab(deploymentId, tab, router) {
   if (!tab || tab.closed) return router.push(url);
   tab.opener = null;
   tab.location.replace(url);
+}
+
+// Follows one build live until the returned function is called.
+// onLog gets { line, step }, onStatus gets (status, payload), onFiles gets files[].
+export function watchBuild(subDomain, deploymentId, onLog, onStatus, onFiles) {
+  const channel = `log:${subDomain}`;
+  const socket = io(API_URL);
+  let upToDate = false;
+
+  // Statuses sent before we joined, or while disconnected, are missed, so ask once after every join.
+  async function catchUp() {
+    upToDate = false;
+    const data = await getDeployment(deploymentId).catch(() => null);
+    if (!data || !socket.connected) return;
+    if (Array.isArray(data.files)) onFiles?.(data.files);
+    if (!upToDate) onStatus(data.status, data);
+  }
+
+  socket.on('connect', () => socket.emit('subscribe', channel));
+  socket.on('message', (message) => {
+    if (message === `Joined ${channel}`) return catchUp();
+    const log = parseLog(message, deploymentId);
+    if (!log) return;
+    onLog(log);
+    if (log.files) onFiles?.(log.files);
+  });
+  socket.on('status', (event) => {
+    if (event.deploymentId !== deploymentId) return;
+    upToDate = true;
+    onStatus(event.status, event);
+  });
+  return () => socket.disconnect();
 }

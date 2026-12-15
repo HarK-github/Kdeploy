@@ -3,9 +3,17 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { io } from 'socket.io-client';
-import { API_URL, deploy, getDeployment, siteHost, siteUrl, STATUS } from '@/lib/api';
-import { inferStep, parseLog } from '@/lib/logs';
+import {
+  deploy,
+  formatBytes,
+  formatDuration,
+  getDeployment,
+  siteHost,
+  siteUrl,
+  STATUS,
+  watchBuild,
+} from '@/lib/api';
+import { cleanLogLine, stageToStep } from '@/lib/logs';
 import SpeederLoader from '@/components/SpeederLoader';
 import BuildProgress from '@/components/BuildProgress';
 
@@ -15,6 +23,7 @@ export default function Deployment() {
   const logRef = useRef(null);
   const [deployment, setDeployment] = useState(null);
   const [logs, setLogs] = useState([]);
+  const [liveStep, setLiveStep] = useState(-1);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -24,29 +33,54 @@ export default function Deployment() {
   const isDone = status === 'READY' || status === 'FAIL';
 
   useEffect(() => {
-    if (isDone) return;
-    const check = () =>
-      getDeployment(id)
-        .then((data) => {
-          setDeployment(data);
-          setError('');
-        })
-        .catch((err) => setError(err.message));
-    check();
-    const timer = setInterval(check, 2000);
-    return () => clearInterval(timer);
-  }, [id, isDone]);
+    let active = true;
+    getDeployment(id)
+      .then((data) => {
+        if (!active) return;
+        setDeployment(data);
+        setError('');
+        if (Array.isArray(data.logs) && data.logs.length > 0) {
+          const saved = [];
+          let step = data.status === 'INPROGRESS' ? 0 : -1;
+          for (const entry of data.logs) {
+            const line = cleanLogLine(entry.log);
+            if (!line) continue;
+            saved.push(line);
+            const nextStep = stageToStep(entry.stage, line, step);
+            if (nextStep >= 0) step = Math.max(step, nextStep);
+          }
+          setLogs(saved);
+          setLiveStep(step);
+        } else if (data.status === 'INPROGRESS') {
+          setLiveStep(0);
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
 
   useEffect(() => {
     if (!subDomain || isDone) return;
-    const socket = io(API_URL);
-    socket.on('connect', () => socket.emit('subscribe', `log:${subDomain}`));
-    socket.on('message', (message) => {
-      const log = parseLog(message);
-      if (log) setLogs((previous) => [...previous, log]);
-    });
-    return () => socket.disconnect();
-  }, [subDomain, isDone]);
+    return watchBuild(
+      subDomain,
+      id,
+      ({ line, step }) => {
+        setLogs((previous) => [...previous, line]);
+        if (step >= 0) setLiveStep((previous) => Math.max(previous, step));
+      },
+      (nextStatus, payload = {}) => {
+        setDeployment((previous) => (previous ? { ...previous, status: nextStatus, ...payload } : previous));
+        if (nextStatus === 'INPROGRESS') setLiveStep((previous) => Math.max(previous, 0));
+      },
+      (files) => {
+        setDeployment((previous) => (previous ? { ...previous, files } : previous));
+      }
+    );
+  }, [id, subDomain, isDone]);
 
   useEffect(() => {
     const box = logRef.current;
@@ -74,7 +108,10 @@ export default function Deployment() {
     );
   }
 
-  const activeStep = logs.reduce((step, line) => inferStep(line, step), status === 'INPROGRESS' ? 0 : -1);
+  const activeStep = status === 'READY' ? 4 : liveStep;
+  const duration = formatDuration(deployment.startedAt, deployment.finishedAt);
+  const files = Array.isArray(deployment.files) ? deployment.files : null;
+  const totalBytes = files ? files.reduce((sum, f) => sum + (f.size || 0), 0) : 0;
 
   return (
     <main className="sub-page build-page">
@@ -83,6 +120,8 @@ export default function Deployment() {
           <h1>{project.name}</h1>
           <div className="sub-meta">
             <span className={`status ${status}`} role="status">{STATUS[status]}</span>
+            {duration && <span>Built in {duration}</span>}
+            {files && files.length > 0 && <span>{files.length} files ({formatBytes(totalBytes)})</span>}
             <code>{siteHost(subDomain)}</code>
             <span>{project.gitURL}</span>
           </div>
@@ -120,7 +159,7 @@ export default function Deployment() {
         <p className="note">
           {status === 'FAIL'
             ? 'No logs to show. If it failed straight away, check that the repo URL is correct and public.'
-            : "Logs aren't saved after a build."}
+            : 'No logs were recorded for this deployment.'}
         </p>
       ) : (
         <div className="log build-log" ref={logRef} tabIndex={0} role="region" aria-label="Build logs">

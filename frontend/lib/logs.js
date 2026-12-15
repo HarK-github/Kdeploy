@@ -1,18 +1,43 @@
 const ANSI_CODES = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
-// Socket messages are JSON like {"log":"..."}; anything else, such as the join notice, is ignored.
-export function parseLog(message) {
-  try {
-    return JSON.parse(message).log.replace(/^Err: /, '').replace(ANSI_CODES, '').trim();
-  } catch {
-    return '';
-  }
+export const STAGE_STEP = {
+  clone: 0,
+  install: 1,
+  build: 2,
+  upload: 3,
+  ready: 4,
+  fail: -1,
+};
+
+export function cleanLogLine(raw) {
+  return String(raw || '').replace(/^Err: /, '').replace(ANSI_CODES, '').trim();
 }
 
-// The API only reports "building", so the pipeline step is guessed from the output. It never goes back.
 export function inferStep(line, current) {
   if (/upload|dist\//i.test(line)) return Math.max(current, 3);
   if (/build|vite|transforming/i.test(line)) return Math.max(current, 2);
   if (/npm install|added |executing script/i.test(line)) return Math.max(current, 1);
   return current;
+}
+
+export function stageToStep(stage, line, current = 0) {
+  if (stage && stage in STAGE_STEP) return STAGE_STEP[stage];
+  return inferStep(line, current);
+}
+
+// Socket messages are JSON like {"log":"...","stage":"build","deploymentId":"..."};
+// anything else, such as the join notice or messages from another deploy, is ignored.
+export function parseLog(message, expectedDeploymentId) {
+  let data;
+  try {
+    data = JSON.parse(message);
+  } catch {
+    return null;
+  }
+  if (expectedDeploymentId && data.deploymentId && data.deploymentId !== expectedDeploymentId) {
+    return null;
+  }
+  const line = cleanLogLine(data.log);
+  if (!line) return null;
+  return { line, step: stageToStep(data.stage, line, 0), files: data.files };
 }

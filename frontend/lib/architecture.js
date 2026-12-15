@@ -1,4 +1,4 @@
-import { siteHost } from './api';
+import { formatBytes, siteHost } from './api';
 
 export const repoSlug = (gitURL) => gitURL.replace(/^https?:\/\/[^/]+\/|\.git$/g, '');
 
@@ -27,10 +27,18 @@ export const PARTS = [
   {
     id: 'files',
     name: 'Files',
-    text: (p) => (p.live
-      ? `Finished static files (HTML, JS, CSS) published for ${p.name}.`
-      : `Static output compiled from ${p.name} into dist/ during a build.`),
-    code: () => 'dist/index.html',
+    text: (p) => {
+      if (Array.isArray(p.files) && p.files.length > 0) {
+        const total = p.files.reduce((sum, f) => sum + (f.size || 0), 0);
+        const preview = p.files.slice(0, 4).map((f) => f.path).join(', ');
+        const more = p.files.length > 4 ? ` (+${p.files.length - 4} more)` : '';
+        return `${p.files.length} published files (${formatBytes(total)}): ${preview}${more}`;
+      }
+      return p.live
+        ? `Finished static files (HTML, JS, CSS) published for ${p.name}.`
+        : `Static output compiled from ${p.name} into dist/ during a build.`;
+    },
+    code: (p) => (Array.isArray(p.files) && p.files.length > 0 ? p.files.map((f) => f.path).slice(0, 3).join(' · ') : 'dist/index.html'),
   },
   {
     id: 'domain',
@@ -65,7 +73,16 @@ export const sampleProject = (name, gitURL = `https://github.com/example/${name}
 });
 
 export const SAMPLE_PROJECTS = [
-  { ...sampleProject('portfolio'), status: 'READY', live: true },
+  {
+    ...sampleProject('portfolio'),
+    status: 'READY',
+    live: true,
+    files: [
+      { path: 'index.html', size: 1240 },
+      { path: 'assets/index.js', size: 48200 },
+      { path: 'assets/index.css', size: 6410 },
+    ],
+  },
   sampleProject('docs-site'),
   { ...sampleProject('broken-build'), status: 'FAIL', fails: true },
 ];
