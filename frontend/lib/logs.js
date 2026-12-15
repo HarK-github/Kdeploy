@@ -1,4 +1,4 @@
-const ANSI_CODES = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const ANSI_CODES = /\x1b\[[0-9;?]*[A-Za-z]?/g;
 
 export const STAGE_STEP = {
   clone: 0,

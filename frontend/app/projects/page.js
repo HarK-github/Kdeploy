@@ -14,6 +14,7 @@ import {
   siteUrl,
   STATUS,
 } from '@/lib/api';
+import { ONLINE } from '@/lib/config';
 
 export default function Projects() {
   const router = useRouter();
@@ -26,6 +27,7 @@ export default function Projects() {
   }, []);
 
   async function handleDeploy(projectId) {
+    if (ONLINE) return router.push(`/workspace?build=${projectId}`);
     setDeployingId(projectId);
     setError('');
     const win = prepareDeploymentTab();
@@ -46,7 +48,7 @@ export default function Projects() {
       <div className="page-head">
         <div>
           <h1>Projects</h1>
-          <p className="note">Connected repositories and their latest deployments.</p>
+          <p className="note">{ONLINE ? 'Saved in this browser only.' : 'Connected repositories and their latest deployments.'}</p>
         </div>
         <div className="page-actions">
           <Link href="/workspace" className="btn btn-soft btn-small">
@@ -75,7 +77,7 @@ export default function Projects() {
               <div className="project-info">
                 <h2>{project.name}</h2>
                 <span className="project-repo">{project.gitURL}</span>
-                <code className="project-sub">{siteHost(project.subDomain)}</code>
+                {!project.browser && <code className="project-sub">{siteHost(project.subDomain)}</code>}
               </div>
 
               {id ? (

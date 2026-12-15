@@ -1,4 +1,6 @@
 import { io } from 'socket.io-client';
+import { createBrowserProject, loadBrowserProjects } from './browserProjects';
+import { ONLINE } from './config';
 import { parseLog } from './logs';
 
 const SITE_DOMAIN = process.env.NEXT_PUBLIC_SITE_DOMAIN || 'localhost';
@@ -32,13 +34,14 @@ async function request(path, body) {
   return (await res.json()).data;
 }
 
-export const getProjects = async () => (await request('/projects')).projects;
+export const getProjects = async () =>
+  ONLINE ? loadBrowserProjects() : (await request('/projects')).projects;
 
 export const getDeployment = async (id) =>
   (await request(`/deployments/${encodeURIComponent(id)}`)).deployment;
 
 export const createProject = async (name, gitURL) =>
-  (await request('/project', { name, gitURL })).project;
+  ONLINE ? createBrowserProject(name, gitURL) : (await request('/project', { name, gitURL })).project;
 
 // Returns the new deployment's ID.
 export const deploy = async (projectId) =>
