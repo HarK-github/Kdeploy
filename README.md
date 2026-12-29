@@ -35,6 +35,10 @@ and open the site on its own subdomain.
 - **Isolated builds:** every deploy runs in a new Docker container, which is removed when it ends.
 - **Live logs:** build output reaches the browser as it is printed.
 - **A subdomain per project:** each project gets a generated name, such as `my-slug.localhost:8001`.
+- **Versions and rollback:** every deploy keeps its own files and preview link. Going back only moves a pointer, so nothing is rebuilt.
+- **Build queue:** 2 builds run at once and the rest wait, also through a restart.
+- **Functions:** `.wasm` files in `dist/api/` answer requests to `/api/<name>`.
+- **Deploy on push, build variables and GitHub sign-in:** see [Put it on a server](#put-it-on-a-server).
 - **3D workspace:** see a project's repository, build, files, domain and site, and follow a build through them.
 
 ## Architecture
@@ -48,7 +52,8 @@ and open the site on its own subdomain.
 | [`frontend/`](frontend) | Next.js app: projects, live logs and the 3D workspace | 3000 |
 | [`api/`](api) | Saves projects and deployments, starts builds, sends logs to the browser | 9002 |
 | [`builder/`](builder) | The image each build runs in: clone, install, build, upload | none |
-| [`proxy/`](proxy) | Turns a subdomain into a folder in storage and serves its files | 8001 |
+| [`proxy/`](proxy) | Finds the live version of a subdomain and serves its files | 8001 |
+| [`functions/`](functions) | Runs WebAssembly functions for `/api/*` | none |
 
 Docker Compose also runs Postgres (5432), Redis (6379) and MinIO (9000, with its console on 9001).
 
@@ -59,6 +64,23 @@ Docker Compose also runs Postgres (5432), Redis (6379) and MinIO (9000, with its
 </div>
 
 The container's exit code decides the result, so a failed clone, install, build or upload is saved as `FAIL`.
+
+### Versions and rollback
+
+```mermaid
+flowchart LR
+    build["Builder"] -->|"uploads to its own folder"| files[("MinIO<br/>__outputs/deployment ID/")]
+    build -->|"exit code 0"| api["API"]
+    api -->|"live version"| postgres[("Postgres")]
+    api -->|"live:my-slug = deployment ID"| redis[("Redis")]
+    visitor(["Visitor"]) -->|"my-slug.localhost"| proxy["Proxy"]
+    proxy -->|"which version is live?"| redis
+    proxy --> files
+    proxy -->|"/api/*"| functions["Functions"]
+    functions --> files
+```
+
+A failed build never moves the pointer, so the live site stays as it was. `<deployment ID>.localhost:8001` is a preview link for any stored version. The newest 5 versions are kept, plus the live one.
 
 ### Database
 
@@ -96,7 +118,7 @@ The repository needs a `package.json` at its root, and `npm run build` must writ
 
 You need a Linux server with [Docker](https://docs.docker.com/engine/install/), and ports 3000, 8001 and 9002 open in its firewall.
 
-> **There's no login yet.** Anyone who can reach port 3000 or 9002 can run code on your server. Allow those two ports only from your own IP address. Port 8001 serves the deployed sites and can be open to everyone.
+> **Turn on sign-in first.** Without it, anyone who can reach port 3000 or 9002 can run code on your server. Port 8001 serves the deployed sites and can be open to everyone.
 
 ```sh
 git clone https://github.com/HarK-github/Kdeploy.git
@@ -104,6 +126,10 @@ cd Kdeploy
 cp .env.example .env   # then fill in your address and passwords
 docker compose up -d --build
 ```
+
+**Sign-in:** create a [GitHub OAuth app](https://github.com/settings/developers) with the callback URL `http://<SITE_DOMAIN>:9002/auth/callback`. Put its ID and secret in `.env`, and list who may use the server in `GITHUB_USERS`.
+
+**Deploy on push:** in your repository on GitHub, add a webhook for `http://<SITE_DOMAIN>:9002/webhooks/github`. Choose the content type `application/json` and use `GITHUB_WEBHOOK_SECRET` as its secret. A push to the default branch then deploys every project that uses the repository.
 
 Open `http://<SITE_DOMAIN>:3000`. Sites are served at `http://<slug>.<SITE_DOMAIN>:8001`. If you change `SITE_DOMAIN`, run the last command again.
 
@@ -115,8 +141,14 @@ The API runs at `http://localhost:9002`.
 | --- | --- | --- | --- |
 | `POST` | `/project` | `{ "name", "gitURL" }` | The new project and its subdomain |
 | `POST` | `/deploy` | `{ "projectId" }` | The deployment ID and site URL |
+| `POST` | `/deployments/:id/live` | | Makes that version live |
+| `GET` | `/projects/:id/env` | | The project's build variables |
+| `POST` | `/projects/:id/env` | `{ "env": { "NAME": "value" } }` | Replaces all build variables |
+| `POST` | `/webhooks/github` | A GitHub push event | The deployments it started |
 | `GET` | `/projects` | | All projects with their deployments (newest first) |
 | `GET` | `/deployments/:id` | | One deployment, its status, timestamps, `files`, saved `logs` and project |
+
+Requests from a browser must come from the dashboard's address (`FRONTEND_URL`, `http://localhost:3000` by default).
 
 To follow a build live, connect with Socket.IO and join the project's channel:
 
@@ -128,16 +160,30 @@ socket.on('status', (event) => console.log(event)); // { deploymentId, status, s
 
 ## Limits
 
-**Don't open the dashboard or API to the whole internet:**
+**Only let people you trust sign in, and only deploy code you trust:**
 
-- There are no user accounts.
-- The API controls Docker through its socket, and builds run whatever code the repository contains.
+- Everyone in `GITHUB_USERS` sees and controls every project.
+- The API controls Docker through its socket, and builds run whatever code the repository contains. A hostile build could reach storage and Redis.
+- Functions run on Node's WASI, which isn't a secure sandbox for untrusted code.
+- Build variables are stored as plain text.
 
 It also has these limits for now:
 
 - Only public repositories that build to static files are supported.
-- Client-side routes such as `/about` return an error when opened directly.
 - Traffic isn't encrypted (plain HTTP).
+
+## Tests
+
+Start the stack, then:
+
+```sh
+node --test test/              # the whole path, from Git to the finished site
+cd api && npm test             # webhook signatures and sessions
+cd functions && npm test       # function limits, needs Go
+cd frontend && npm test
+```
+
+The end-to-end tests need sign-in to be off. The webhook test also needs `GITHUB_WEBHOOK_SECRET` set to the API's value.
 
 ## Build notes
 
