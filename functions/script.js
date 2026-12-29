@@ -7,12 +7,46 @@ const BASE_PATH = `${keys.s3endpoint}/${keys.s3bucket}/__outputs`;
 const MB = 1024 * 1024;
 const MAX_RUNS = 4;
 const CACHE_SIZE = 32;
+const MAX_PAGES = [0x80, 0x08]; // 1024 pages of 64 KB = 64 MB
 const cache = new Map(); // "slug/name" -> { etag, compiled }
 let running = 0;
 
 function send(res, status, message) {
     res.writeHead(status, { 'Content-Type': 'text/plain' });
     res.end(message);
+}
+
+// WebAssembly stores numbers in groups of 7 bits. The top bit of a byte says whether another one follows.
+function readNumber(bytes, at) {
+    let value = 0;
+    let scale = 1;
+    let byte;
+    do {
+        byte = bytes[at++];
+        value += (byte & 127) * scale; // 127 keeps the 7 number bits
+        scale *= 128;
+    } while (byte & 128); // 128 is the "another byte" bit
+    return [value, at];
+}
+
+// Go doesn't set a maximum memory, and Extism's maxPages doesn't cover the function's own memory.
+function limitMemory(wasm) {
+    let at = 8; // skip the file's 8-byte header
+    while (at < wasm.length) {
+        const [size, start] = readNumber(wasm, at + 1);
+        const end = start + size;
+        if (wasm[at] === 5) {
+            const [, minEnd] = readNumber(wasm, start + 2); // where the minimum ends
+            const section = [1, 1, ...wasm.subarray(start + 2, minEnd), ...MAX_PAGES];
+            return Buffer.concat([
+                wasm.subarray(0, at),                         // everything before
+                Buffer.from([5, section.length, ...section]), // our new memory section
+                wasm.subarray(end),                           // everything after
+            ]);
+        }
+        at = end; // not the memory section, so jump to the next one
+    }
+    return wasm;
 }
 
 // Asks storage every time, so a redeploy is live at once, but only downloads and compiles a changed file.
@@ -33,7 +67,7 @@ async function loadFunction(id) {
     const latest = cache.get(id);
     if (etag && latest?.etag === etag) return latest.compiled; // another request got here first
     if (!latest && cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value);
-    const compiled = WebAssembly.compile(wasm); // cache the promise, so requests at the same time share it
+    const compiled = WebAssembly.compile(limitMemory(wasm)); // cache the promise, so requests at the same time share it
     cache.set(id, { etag, compiled });
     return compiled;
 }

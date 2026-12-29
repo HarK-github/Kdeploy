@@ -8,7 +8,7 @@ const { createHash } = require('crypto');
 const { execFileSync } = require('child_process');
 
 const PORT = 18002;
-const GUESTS = ['hello', 'loop', 'oom', 'flood', 'exit1', 'badjson'];
+const GUESTS = ['hello', 'loop', 'oom', 'flood', 'exit1', 'badjson', 'hog'];
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kdeploy-'));
 
 // Stands in for MinIO: /build-bucket/__outputs/demo/api/<name>.wasm
@@ -73,9 +73,10 @@ test('logs the outcome of every run', async (t) => {
     const lines = [];
     t.mock.method(console, 'log', (line) => lines.push(line));
     t.mock.method(console, 'error', (line) => lines.push(line));
-    for (const g of ['hello', 'flood', 'exit1', 'badjson', 'loop']) await call(`/api/${g}`);
+    for (const g of ['hello', 'flood', 'exit1', 'badjson', 'loop', 'oom', 'hog']) await call(`/api/${g}`);
     assert.deepEqual(lines.map((l) => l.split(' ').slice(0, 2).join(' ')), [
         'demo/hello ok', 'demo/flood output_too_large', 'demo/exit1 exit_error', 'demo/badjson bad_json', 'demo/loop timeout',
+        'demo/oom error', 'demo/hog error', // only the memory limit stops these before the 2 seconds are over
     ]);
 });
 
