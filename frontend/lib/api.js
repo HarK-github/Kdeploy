@@ -116,20 +116,6 @@ export function currentDeployment(deployments = []) {
   return { status: 'NOT_STARTED' };
 }
 
-// Call this directly in a click handler: browsers block tabs opened after an await.
-export function prepareDeploymentTab() {
-  const tab = window.open('about:blank', '_blank');
-  tab?.document.write('<body style="background:#080b14;color:#a3aec8;font:13px system-ui">Starting deployment…');
-  return tab;
-}
-
-export function openDeploymentTab(deploymentId, tab, router) {
-  const url = `/deployments/${deploymentId}`;
-  if (!tab || tab.closed) return router.push(url);
-  tab.opener = null;
-  tab.location.replace(url);
-}
-
 // Follows one build live until the returned function is called.
 // onLog gets { line, step }, onStatus gets (status, payload), onFiles gets files[].
 export function watchBuild(subDomain, deploymentId, onLog, onStatus, onFiles) {
