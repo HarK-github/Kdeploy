@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validWebhook, pushedRepo } = require('./github.js');
+const { validWebhook, pushedRepo, SESSION_MS, createSession, readSession } = require('./github.js');
 
 test('webhook signature: the example from the GitHub docs', () => {
     const secret = "It's a Secret to Everybody";
@@ -10,6 +10,16 @@ test('webhook signature: the example from the GitHub docs', () => {
     assert.equal(validWebhook('wrong', Buffer.from('Hello, World!'), signature), false);
     assert.equal(validWebhook(secret, Buffer.from('Hello, World!'), undefined), false);
     assert.equal(validWebhook(secret, undefined, signature), false);
+});
+
+test('sessions can expire, but not be changed', () => {
+    const session = createSession('key', 'octo-cat', 1000);
+    assert.equal(readSession('key', session, 1000), 'octo-cat');
+    assert.equal(readSession('key', session, 1001 + SESSION_MS), null);
+    assert.equal(readSession('other key', session, 1000), null);
+    assert.equal(readSession('key', session.replace('octo-cat', 'someone'), 1000), null);
+    assert.equal(readSession('key', session.replace(/\.\d+\./, '.99999999999999.'), 1000), null);
+    assert.equal(readSession('key', undefined), null);
 });
 
 test('only pushes to the default branch deploy', () => {
