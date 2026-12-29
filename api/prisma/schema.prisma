@@ -45,6 +45,19 @@ model Deployment {
   startedAt  DateTime?        @map("started_at")
   finishedAt DateTime?        @map("finished_at")
   logs       DeploymentLog[]
+  events     DeploymentEvent[]
+}
+
+// The job log: QUEUED, STARTED, READY, FAIL, LIVE, INTERRUPTED
+model DeploymentEvent {
+  id           Int        @id @default(autoincrement()) // also the order
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+  deploymentId String     @map("deployment_id")
+  event        String
+  detail       String?
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  @@index([deploymentId])
 }
 
 model DeploymentLog {
