@@ -20,6 +20,7 @@ model Project{
   subDomain String @map("subdomain")
   customDomain String? @map("custom_domain")
   liveDeploymentId String? @map("live_deployment_id") // the version visitors see
+  env Json @default("{}") // build variables, { NAME: value }
   Deployment Deployment[]
 }
 

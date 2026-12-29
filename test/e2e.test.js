@@ -144,6 +144,21 @@ test('the queue runs 2 at once, and old versions are deleted but never the live 
     assert.equal((await visit(first.id)).status, 404, 'files of the oldest version are gone');
 });
 
+test('build variables reach the build, and nothing else does', async () => {
+    const url = `/projects/${project.id}/env`;
+    assert.equal((await api(url, { env: { 'BAD NAME': 'x' } })).status, 400);
+    assert.equal((await api(url, { env: { VITE_TITLE: 'from env = "ok"' } })).status, 200);
+    commit('env', {
+        'build.js': "const fs = require('fs'); fs.mkdirSync('dist', { recursive: true });"
+            + "fs.writeFileSync('dist/index.html', JSON.stringify([process.env.VITE_TITLE, process.env.S3_SECRET_KEY]))",
+    });
+    const deployed = await finished(await deploy());
+    assert.equal(deployed.status, 'READY', JSON.stringify(deployed.logs));
+    assert.deepEqual(JSON.parse((await visit(project.subDomain)).body), ['from env = "ok"', null]);
+    assert.equal(deployed.project.env, undefined);
+    assert.deepEqual((await api(url)).env, { VITE_TITLE: 'from env = "ok"' });
+});
+
 test('bad input', async () => {
     assert.equal((await api('/deploy', {})).status, 400);
     assert.equal((await fetch(`${API}/deployments/nope/live`, { method: 'POST' })).status, 404);

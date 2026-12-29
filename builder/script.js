@@ -23,6 +23,13 @@ const PROJECT_ID = process.env.PROJECT_ID;
 const DEPLOYMENT_ID = process.env.DEPLOYMENT_ID;
 const GIT_REPO_URL = process.env.GIT_REPO_URL;
 
+// The project's own scripts get only these variables, not the storage and Redis settings above.
+const PROJECT_ENV = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    ...JSON.parse(process.env.BUILD_ENV || '{}'),
+};
+
 async function publishLog(log,stage,extra={}){
     await client.publish(`log:${PROJECT_ID}`,JSON.stringify({log,stage,deploymentId:DEPLOYMENT_ID,...extra}));
 }
@@ -61,10 +68,10 @@ async function init() {
             await publishLog(`Commit ${commit.slice(0, 7)}`, 'clone', { commit });
 
             await publishLog('Installing dependencies...', 'install');
-            await run('npm', ['install'], { cwd: outDirPath }, 'install');
+            await run('npm', ['install'], { cwd: outDirPath, env: PROJECT_ENV }, 'install');
 
             await publishLog('Building project...', 'build');
-            await run('npm', ['run', 'build'], { cwd: outDirPath }, 'build');
+            await run('npm', ['run', 'build'], { cwd: outDirPath, env: PROJECT_ENV }, 'build');
 
             await publishLog('Uploading build files...', 'upload');
             const distFolderPath = path.join(outDirPath, 'dist');

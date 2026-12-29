@@ -12,7 +12,8 @@ const cors = require('cors')
 const {z} = require('zod');
 const {PrismaClient} = require('@prisma/client');
 
-const prisma = new PrismaClient({});
+// env is left out of every answer unless a query asks for it, so it can't leak through /projects.
+const prisma = new PrismaClient({ omit: { project: { env: true } } });
 const docker = new Docker();
 const S3_BUCKET = process.env.S3_BUCKET || 'build-bucket';
 const s3 = new S3Client({
@@ -173,7 +174,7 @@ async function takeNextDeployment() {
     const next = await prisma.deployment.findFirst({
         where: { status: 'QUEUED' },
         orderBy: { createdAt: 'asc' },
-        include: { project: true },
+        include: { project: { omit: { env: false } } },
     });
     if (!next) return null;
     const startedAt = new Date();
@@ -199,6 +200,7 @@ async function runBuild(deployment) {
                 `GIT_REPO_URL=${project.gitURL}`,
                 `PROJECT_ID=${project.subDomain}`,
                 `DEPLOYMENT_ID=${deployment.id}`,
+                `BUILD_ENV=${JSON.stringify(project.env)}`,
                 `S3_BUCKET=${S3_BUCKET}`,
                 `S3_ENDPOINT=${process.env.BUILD_S3_ENDPOINT || 'http://host.docker.internal:9000'}`,
                 `S3_ACCESS_KEY=${process.env.S3_ACCESS_KEY || 'minioadmin'}`,
@@ -280,6 +282,25 @@ app.post('/project',async (req,res)=>{
 
     return res.json({ status: 'success', data: { project } });
 })
+
+app.get('/projects/:id/env', async (req, res) => {
+    const project = await prisma.project.findUnique({ where: { id: req.params.id }, select: { env: true } });
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    return res.json({ status: 'success', data: { env: project.env } });
+});
+
+// Replaces all variables. They're used from the next deploy on.
+// shortcut: stored as plain text, encrypt them before storing real secrets.
+app.post('/projects/:id/env', async (req, res) => {
+    const schema = z.object({ env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(5000)) });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+        return res.status(400).json({ error: 'Names can only use letters, numbers and _, and values must be text' });
+    }
+    const { count } = await prisma.project.updateMany({ where: { id: req.params.id }, data: { env: parsed.data.env } });
+    if (count === 0) return res.status(404).json({ error: 'Project not found' });
+    return res.json({ status: 'success', data: { env: parsed.data.env } });
+});
 
 app.post('/deploy', async (req,res)=>{
     const { projectId } = req.body || {};
