@@ -10,9 +10,9 @@ const io = new Server(server, { cors: { origin: '*' } });
 const cors = require('cors')
 const {z} = require('zod');
 const {PrismaClient} = require('@prisma/client');
-const { error } = require('console');
 
 const prisma = new PrismaClient({});
+const docker = new Docker();
 
 
 
@@ -25,6 +25,10 @@ subscriber.on('error', (err) => console.error('Subscriber Error:', err));
 
 const PORT = 9002
 const BUILDER_IMAGE = process.env.BUILDER_IMAGE || 'harshkkk/kdeploy-builder:latest';
+
+const MAX_BUILDS = 2;
+const BUILD_TIMEOUT_MS = 15 * 60 * 1000;
+let building = 0;
 
 let saving = Promise.resolve();
 
@@ -47,7 +51,131 @@ async function initRedis() {
     });
 }
 
-initRedis();
+const containerName = (deploymentId) => `kdeploy-build-${deploymentId}`;
+
+// Goes the same way as build output: to the browser and to the saved logs.
+const publishLog = (deployment, log) =>
+    client.publish(`log:${deployment.project.subDomain}`, JSON.stringify({ log, deploymentId: deployment.id }));
+
+async function finishDeployment(deployment, status) {
+    const { finishedAt } = await prisma.deployment.update({
+        where: { id: deployment.id },
+        data: { status, finishedAt: new Date() },
+    });
+    io.to(`log:${deployment.project.subDomain}`).emit('status', {
+        deploymentId: deployment.id,
+        status,
+        startedAt: deployment.startedAt,
+        finishedAt,
+    });
+}
+
+async function queueDeployment(project) {
+    const deployment = await prisma.deployment.create({
+        data: { projectId: project.id, status: 'QUEUED' },
+    });
+    io.to(`log:${project.subDomain}`).emit('status', { deploymentId: deployment.id, status: 'QUEUED' });
+    startBuilds();
+    return deployment;
+}
+
+// The queue is the QUEUED rows in Postgres, oldest first, so it survives a restart.
+// shortcut: building is counted in memory, move it to the database to run more than one API.
+async function startBuilds() {
+    while (building < MAX_BUILDS) {
+        building++; // before any await, so two calls can't both take the last place
+        let deployment;
+        try {
+            deployment = await takeNextDeployment();
+        } catch (err) {
+            console.error('Queue error:', err);
+        }
+        if (!deployment) {
+            building--;
+            return;
+        }
+        runBuild(deployment)
+            .catch((err) => console.error(`Build ${deployment.id} error:`, err))
+            .finally(() => {
+                building--;
+                startBuilds();
+            });
+    }
+}
+
+async function takeNextDeployment() {
+    const next = await prisma.deployment.findFirst({
+        where: { status: 'QUEUED' },
+        orderBy: { createdAt: 'asc' },
+        include: { project: true },
+    });
+    if (!next) return null;
+    const startedAt = new Date();
+    // Only one caller can change it from QUEUED, so a deployment never builds twice.
+    const { count } = await prisma.deployment.updateMany({
+        where: { id: next.id, status: 'QUEUED' },
+        data: { status: 'INPROGRESS', startedAt },
+    });
+    if (count === 0) return takeNextDeployment();
+    io.to(`log:${next.project.subDomain}`).emit('status', { deploymentId: next.id, status: 'INPROGRESS', startedAt });
+    return { ...next, startedAt };
+}
+
+async function runBuild(deployment) {
+    const { project } = deployment;
+    let ok = false;
+    let container;
+    try {
+        container = await docker.createContainer({
+            name: containerName(deployment.id),
+            Image: BUILDER_IMAGE,
+            Env: [
+                `GIT_REPO_URL=${project.gitURL}`,
+                `PROJECT_ID=${project.subDomain}`,
+                `DEPLOYMENT_ID=${deployment.id}`,
+                `S3_BUCKET=${process.env.S3_BUCKET || 'build-bucket'}`,
+                `S3_ENDPOINT=${process.env.BUILD_S3_ENDPOINT || 'http://host.docker.internal:9000'}`,
+                `S3_ACCESS_KEY=${process.env.S3_ACCESS_KEY || 'minioadmin'}`,
+                `S3_SECRET_KEY=${process.env.S3_SECRET_KEY || 'minioadmin'}`,
+                `REDIS_CLIENT=${process.env.BUILD_REDIS_URL || 'redis://host.docker.internal:6379'}`,
+            ],
+            HostConfig: { AutoRemove: true, NetworkMode: process.env.BUILD_NETWORK },
+        });
+        const exit = container.wait({ condition: 'next-exit' });
+        exit.catch(() => {}); // when start() fails, nobody awaits it
+        await container.start();
+        // Without a limit, one stuck build would block its place in the queue forever.
+        const timer = setTimeout(() => {
+            publishLog(deployment, `Err: Stopped after ${BUILD_TIMEOUT_MS / 60000} minutes.`).catch(() => {});
+            container.kill().catch(() => {});
+        }, BUILD_TIMEOUT_MS);
+        const result = await exit.finally(() => clearTimeout(timer));
+        ok = result.StatusCode === 0;
+    } catch (err) {
+        console.error(`Build ${deployment.id} error:`, err);
+        await publishLog(deployment, "Err: Couldn't run the build container. Check the API logs.").catch(() => {});
+        await container?.remove({ force: true }).catch(() => {});
+    }
+    await finishDeployment(deployment, ok ? 'READY' : 'FAIL');
+}
+
+// After a restart nobody is waiting for the old build containers, so end them and say so.
+async function failInterruptedBuilds() {
+    const interrupted = await prisma.deployment.findMany({
+        where: { status: 'INPROGRESS' },
+        include: { project: true },
+    });
+    for (const deployment of interrupted) {
+        await docker.getContainer(containerName(deployment.id)).remove({ force: true }).catch(() => {});
+        await publishLog(deployment, 'Err: The API restarted during this build. Deploy again.');
+        await finishDeployment(deployment, 'FAIL');
+    }
+}
+
+initRedis()
+    .then(failInterruptedBuilds)
+    .then(startBuilds)
+    .catch((err) => console.error('Startup error:', err));
 
 
 io.on('connection', (socket) => {
@@ -96,58 +224,8 @@ app.post('/deploy', async (req,res)=>{
     if(!project){
         return res.status(404).json({error:'Project not found'});
     }
-     const deployment = await prisma.deployment.create({
-        data: {
-            project: { connect: { id: projectId } },
-            status: 'QUEUED'
-        }
-    }); 
-    io.to(`log:${project.subDomain}`).emit('status', {
-        deploymentId: deployment.id,
-        status: 'QUEUED',
-    });
-    async function updateStatus(status) {
-        const data = { status };
-        if (status === 'INPROGRESS') data.startedAt = new Date();
-        if (status === 'READY' || status === 'FAIL') data.finishedAt = new Date();
+    const deployment = await queueDeployment(project);
 
-        const updated = await prisma.deployment.update({
-            where: { id: deployment.id },
-            data,
-        });
-        io.to(`log:${project.subDomain}`).emit('status', {
-            deploymentId: deployment.id,
-            status,
-            startedAt: updated.startedAt,
-            finishedAt: updated.finishedAt,
-        });
-    }
-    const docker = new Docker();
-    docker.createContainer({
-        Image: BUILDER_IMAGE,
-        Env: [
-    `GIT_REPO_URL=${project.gitURL}`,
-    `PROJECT_ID=${project.subDomain}`,
-    `DEPLOYMENT_ID=${deployment.id}`,
-    `S3_BUCKET=${process.env.S3_BUCKET || 'build-bucket'}`,
-    `S3_ENDPOINT=${process.env.BUILD_S3_ENDPOINT || 'http://host.docker.internal:9000'}`,
-    `S3_ACCESS_KEY=${process.env.S3_ACCESS_KEY || 'minioadmin'}`,
-    `S3_SECRET_KEY=${process.env.S3_SECRET_KEY || 'minioadmin'}`,
-    `REDIS_CLIENT=${process.env.BUILD_REDIS_URL || 'redis://host.docker.internal:6379'}`
-],
-        HostConfig: { AutoRemove: true, NetworkMode: process.env.BUILD_NETWORK }
-    }).then(async function (container){
-        const waitPromise = container.wait({ condition: 'next-exit' });
-        await container.start();
-        await updateStatus('INPROGRESS');
-        const result = await waitPromise;
-        await updateStatus(result.StatusCode === 0 ? 'READY' : 'FAIL');
-
-    }).catch(async function(err) {
-        console.log(err);
-        await updateStatus('FAIL').catch(() => {});
-    });
-    
     return res.json({ status: 'queued', data: { deploymentid: deployment.id,projectSlug: project.subDomain, url: `http://${project.subDomain}.${process.env.SITE_DOMAIN || 'localhost'}:8001` } });
 })
 
