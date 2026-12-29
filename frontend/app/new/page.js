@@ -26,7 +26,7 @@ export default function NewProject() {
       <Wave />
       <div className="launch-body">
         <h1>What are we deploying?</h1>
-        <p className="lede">Any public repository whose npm run build makes a static site in dist.</p>
+        <p className="lede">Any public repository whose npm run build makes a static site in dist{ONLINE ? '' : ', or whose npm start runs a Node server'}.</p>
         <ProjectForm onLaunch={launch} showExamples={ONLINE} cancel={<Link href="/projects" className="btn btn-quiet">Cancel</Link>} />
       </div>
     </main>
