@@ -254,6 +254,18 @@ app.post('/deploy', async (req,res)=>{
     return res.json({ status: 'queued', data: { deploymentid: deployment.id,projectSlug: project.subDomain, url: `http://${project.subDomain}.${process.env.SITE_DOMAIN || 'localhost'}:8001` } });
 })
 
+// Rollback, or forward again: only the pointer moves, nothing is rebuilt.
+app.post('/deployments/:id/live', async (req, res) => {
+    const deployment = await prisma.deployment.findUnique({
+        where: { id: req.params.id },
+        include: { project: true },
+    });
+    if (!deployment) return res.status(404).json({ error: 'Deployment not found' });
+    if (!deployment.available) return res.status(409).json({ error: 'The files of this version are gone. Deploy again instead.' });
+    await makeLive(deployment.project, deployment.id);
+    return res.json({ status: 'success', data: { liveDeploymentId: deployment.id } });
+});
+
 app.get('/projects', async (req, res) => {
     const projects = await prisma.project.findMany({
         include: {
