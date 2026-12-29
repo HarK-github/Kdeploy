@@ -106,6 +106,29 @@ test('a new deploy replaces it, and both have a preview link', async () => {
     assert.equal((await visit(second.id)).body, '<h1>v2</h1>');
 });
 
+// Needs Go. Files in public/api/ end up in dist/api/, and *.wasm there become functions.
+test('a .wasm file in dist/api/ answers /api/ requests', async (t) => {
+    const wasm = path.join(dir, 'public', 'api', 'hello.wasm');
+    fs.mkdirSync(path.dirname(wasm), { recursive: true });
+    try {
+        execFileSync('go', ['build', '-buildmode=c-shared', '-o', wasm, './hello'], {
+            cwd: path.join(__dirname, '../functions/examples'),
+            env: { ...process.env, GOOS: 'wasip1', GOARCH: 'wasm' },
+            stdio: 'pipe',
+        });
+    } catch (err) {
+        if (err.code === 'ENOENT') return t.skip('Go is not installed');
+        throw err;
+    }
+    commit('with function');
+    const deployed = await finished(await deploy());
+    assert.equal(deployed.status, 'READY');
+    const res = await visit(project.subDomain, '/api/hello?name=Ayu');
+    assert.deepEqual([res.status, res.body], [200, 'Hello, Ayu']);
+    assert.equal((await visit(project.subDomain, '/api/nope')).status, 404);
+    assert.equal((await visit(first.id, '/api/hello')).status, 404, 'the first version had no function');
+});
+
 test('rollback changes the site without a build', async () => {
     const start = performance.now();
     assert.equal((await api(`/deployments/${first.id}/live`, {})).status, 200);

@@ -37,12 +37,31 @@ services:
     build:
       context: ./proxy
     restart: unless-stopped
+    networks:
+      - default
+      - functions
     ports:
       - "8001:8001"
     environment:
+      - FUNCTIONS_URL=http://functions:8002
       - S3_BUCKET=build-bucket
       - S3_ENDPOINT=http://minio:9000
       - REDIS_CLIENT=redis://redis-server:6379
+
+  # Runs code from deployed sites, so it has no public port and can't reach Postgres or Redis.
+  functions:
+    image: harshkkk/kdeploy-functions:latest
+    build:
+      context: ./functions
+    restart: unless-stopped
+    networks:
+      - functions
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    environment:
+      - S3_BUCKET=build-bucket
+      - S3_ENDPOINT=http://minio:9000
 
   # Only on servers: .env turns the "web" profile on. Locally, use npm run dev.
   frontend:
@@ -71,6 +90,7 @@ services:
     networks:
       - default
       - builds
+      - functions
     command: server /data --console-address ":9001"
     ports:
       - "127.0.0.1:9001:9001"
@@ -113,6 +133,7 @@ services:
 # Builds run here: they can reach Redis and MinIO, but not Postgres.
 networks:
   builds:
+  functions:
 
 volumes:
   minio_data:

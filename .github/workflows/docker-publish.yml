@@ -22,6 +22,7 @@ jobs:
           node --check builder/keys.js
           node --check proxy/index.js
           node --check proxy/keys.js
+          node --check functions/script.js
 
       - name: Test and build frontend
         working-directory: frontend
@@ -36,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [api, builder, proxy]
+        service: [api, builder, proxy, functions]
     steps:
       - uses: actions/checkout@v4
 
