@@ -30,6 +30,9 @@ const PROJECT_ENV = {
     ...JSON.parse(process.env.BUILD_ENV || '{}'),
 };
 
+// Commands that keep a server running. Others, such as "vite", only start a development server.
+const SERVER_START = /(^|\s)(node|nodemon|tsx|ts-node|next|nest)\s/;
+
 async function publishLog(log,stage,extra={}){
     await client.publish(`log:${PROJECT_ID}`,JSON.stringify({log,stage,deploymentId:DEPLOYMENT_ID,...extra}));
 }
@@ -70,8 +73,19 @@ async function init() {
             await publishLog('Installing dependencies...', 'install');
             await run('npm', ['install'], { cwd: outDirPath, env: PROJECT_ENV }, 'install');
 
+            const { scripts = {} } = JSON.parse(fs.readFileSync(path.join(outDirPath, 'package.json'), 'utf8'));
+            const isServer = SERVER_START.test(scripts.start);
+
             await publishLog('Building project...', 'build');
-            await run('npm', ['run', 'build'], { cwd: outDirPath, env: PROJECT_ENV }, 'build');
+            await run('npm', ['run', 'build', ...(isServer ? ['--if-present'] : [])], { cwd: outDirPath, env: PROJECT_ENV }, 'build');
+
+            if (isServer) {
+                // The API copies this folder into the container that runs the app.
+                await publishLog(`Found a server: npm start runs "${scripts.start}"`, 'upload');
+                fs.rmSync(path.join(outDirPath, '.git'), { recursive: true });
+                fs.renameSync(outDirPath, path.join(__dirname, 'server'));
+                return;
+            }
 
             await publishLog('Uploading build files...', 'upload');
             const distFolderPath = path.join(outDirPath, 'dist');

@@ -6,6 +6,7 @@ const app = express()
 // Reuse connections to storage: opening one per request was most of the work.
 const agent = new http.Agent({ keepAlive: true, maxSockets: 100 });
 const proxy = httpp.createProxy({ agent });
+const appsProxy = httpp.createProxy({ agent, xfwd: true });
 const functionsProxy = httpp.createProxy({ agent, xfwd: true }); // xfwd keeps the visitor's Host in X-Forwarded-Host
 const keys = require('./keys.js');
 
@@ -32,6 +33,9 @@ async function findFolder(name) {
     return (await client.get(`live:${name}`)) || name;
 }
 
+// A live server's pointer is app:<deploymentId>. Its container has the same name on the apps network.
+const appTarget = (folder) => folder.startsWith('app:') && `http://kdeploy-app-${folder.slice(4)}:3000`;
+
 app.use(async (req, res) => {
     let folder;
     try {
@@ -40,6 +44,7 @@ app.use(async (req, res) => {
         console.error('Live lookup failed:', err.message);
         return res.status(503).send('Try again in a moment');
     }
+    if (appTarget(folder)) return appsProxy.web(req, res, { target: appTarget(folder) });
     if (req.path.startsWith('/api/')) {
         // The functions service reads the folder from the Host, so it needs no Redis of its own.
         return functionsProxy.web(req, res, { target: keys.functionsurl, headers: { host: `${folder}.localhost` } });
@@ -66,10 +71,19 @@ proxy.on('proxyRes', (file, req, res) => {
 
 function sendError(err, req, res) {
     console.error(`${req.headers.host}${req.url} failed:`, err.message);
-    if (res.headersSent) return res.destroy();
+    if (res.headersSent || !res.status) return res.destroy(); // a WebSocket has no status
     res.status(502).send("Can't load this site right now");
 }
 proxy.on('error', sendError);
 functionsProxy.on('error', sendError);
+appsProxy.on('error', sendError);
 
-app.listen(PORT, () => console.log(`proxy running on :${PORT}`));
+const server = app.listen(PORT, () => console.log(`proxy running on :${PORT}`));
+
+// WebSockets, for example Socket.IO. Only servers have them.
+server.on('upgrade', async (req, socket, head) => {
+    socket.on('error', () => {});
+    const folder = await findFolder((req.headers.host || '').split('.')[0]).catch(() => '');
+    if (!appTarget(folder)) return socket.destroy();
+    appsProxy.ws(req, socket, head, { target: appTarget(folder) });
+});
