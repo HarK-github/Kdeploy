@@ -1,11 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { repoSlug } from '@/lib/architecture';
+import { repoName } from '@/lib/architecture';
 import { EXAMPLES } from '@/lib/browserProjects';
-
-// https://github.com/you/my-site -> my-site
-const nameFrom = (gitURL) => repoSlug(gitURL.trim().replace(/\/+$/, '')).split('/')[1] || '';
 
 // onLaunch(name, gitURL) may throw; the message is shown and the fields are kept.
 export default function ProjectForm({ onLaunch, cancel, showExamples }) {
@@ -34,7 +31,7 @@ export default function ProjectForm({ onLaunch, cancel, showExamples }) {
 
   function handleSubmit(event) {
     event.preventDefault();
-    launch((name ?? nameFrom(gitURL)).trim(), gitURL.trim());
+    launch((name ?? repoName(gitURL)).trim(), gitURL.trim());
   }
 
   return (
@@ -64,7 +61,7 @@ export default function ProjectForm({ onLaunch, cancel, showExamples }) {
           title="Enter a name"
           placeholder="my-site"
           autoComplete="off"
-          value={name ?? nameFrom(gitURL)}
+          value={name ?? repoName(gitURL)}
           onChange={(event) => setName(event.target.value)}
         />
       </label>
