@@ -331,3 +331,11 @@ Branch `versioned-deploys`. Read each commit with `git show <hash>`. To run the 
 
 ### 13. `f370419` and `88316b6` The dashboard
 - **Bug found by looking at a screenshot:** the Preview button only appeared after a refresh, because the live status event didn't include `available`. API tests alone didn't show it.
+
+### 14. The redesign (`git log --grep redesign`)
+- **Idea:** show the thing, don't describe it. A card with the real site says more than a name, a URL and three buttons.
+- **Look at:** `toDots` in `HeroMatrix.js`. Drawing at 76x40 pixels and reading the pixels back is much less code than placing 1,300 dots by hand.
+- **Look at:** `ease = 1 - Math.exp(-seconds * speed)`. Movement depends on time, not on frames, so it looks the same at 60 and 144 Hz.
+- **Bug 1:** `Math.floor((i / n) * n)` can give `i - 1`, because `i / n` is rounded. That left holes in the picture. Multiply first, then divide.
+- **Bug 2:** the previews were blocked. Our pages are cross-origin isolated (WebContainers need that), and such pages refuse normal frames. `<iframe credentialless>` is allowed, because it loads the site without its cookies or storage.
+- **Interview question:** the frame has `allow-scripts allow-same-origin`. When is that pair dangerous, and why is it fine here? (Only when the framed page has the same origin as ours. Deployed sites have their own.)
