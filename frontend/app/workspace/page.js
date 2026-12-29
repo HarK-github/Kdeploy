@@ -1,11 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import BuildProgress from '@/components/BuildProgress';
 import SitePreview from '@/components/SitePreview';
 import ProjectForm from '@/components/ProjectForm';
+import ProjectStats from '@/components/ProjectStats';
 import Wave from '@/components/Wave';
 import Workspace3D from '@/components/Workspace3D';
 import {
@@ -14,8 +14,6 @@ import {
   deploy,
   getDeployment,
   getProjects,
-  openDeploymentTab,
-  prepareDeploymentTab,
   siteUrl,
   statusText,
   watchBuild,
@@ -41,11 +39,8 @@ function withStatus(project) {
 }
 
 export default function Workspace() {
-  const router = useRouter();
-  const controlRef = useRef(null);
   const dialogRef = useRef(null);
   const logRef = useRef(null);
-  const tabsRef = useRef(null);
   const followingRef = useRef(false); // the view follows a build until you pick a part yourself
   const previewRef = useRef(null);
   const stopRef = useRef(null); // stops watching the running build
@@ -55,8 +50,7 @@ export default function Workspace() {
   const [apiOnline, setApiOnline] = useState(false);
   const [selectedPart, setSelectedPart] = useState('all');
   const [buildStep, setBuildStep] = useState(-1);
-  const [buildResult, setBuildResult] = useState('');
-  const [logs, setLogs] = useState('Press Deploy to watch a build move through the space.');
+  const [logs, setLogs] = useState('Press Deploy to watch a build here.');
   const [busy, setBusy] = useState(false);
 
   const project = projects.find((p) => p.id === projectId);
@@ -91,23 +85,12 @@ export default function Workspace() {
   }, [logs]);
 
   useEffect(() => {
-    const tabs = tabsRef.current;
-    const tab = tabs.querySelector('[aria-pressed="true"]');
-    tabs.scrollTo({ left: tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2, behavior: 'smooth' });
-  }, [selectedPart]);
-
-  useEffect(() => {
     if (project.preview) previewRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [project.preview]);
 
   function pickPart(id) {
     followingRef.current = false;
     setSelectedPart(id);
-  }
-
-  function movePart(direction) {
-    const index = PARTS.indexOf(part) + direction;
-    pickPart(PARTS[(index + PARTS.length) % PARTS.length].id);
   }
 
   const follow = (id) => followingRef.current && setSelectedPart(id);
@@ -129,7 +112,6 @@ export default function Workspace() {
 
   function startBuild(target) {
     setBusy(true);
-    setBuildResult('');
     setLogs('');
     updateProject(target.id, { status: 'QUEUED' });
     followingRef.current = true;
@@ -144,13 +126,20 @@ export default function Workspace() {
   function finishBuild(target, status) {
     const ready = status === 'READY';
     setBuildStep(-1);
-    setBuildResult(status);
     updateProject(target.id, ready ? { status, live: true } : { status });
     follow(ready ? 'site' : 'build');
     setBusy(false);
+    if (target.browser) return;
+    // Get the new version, and whatever cleanup removed.
+    getProjects()
+      .then((list) => updateProject(target.id, withStatus(list.find((p) => p.id === target.id))))
+      .catch(() => {}); // the build itself is fine, a refresh shows it
   }
 
   async function runBrowserBuild(target) {
+    const startedAt = Date.now();
+    const remember = (status) => // no API keeps these, so the page does, for its numbers
+      updateProject(target.id, { Deployment: [{ id: String(startedAt), status, createdAt: startedAt, startedAt, finishedAt: Date.now() }, ...target.Deployment] });
     startBuild(target);
     updateProject(target.id, { status: 'INPROGRESS', preview: '', built: null });
     stopRef.current = stopBuild;
@@ -162,12 +151,14 @@ export default function Workspace() {
       });
     } catch (err) {
       print(`Error: ${err.message}`);
+      remember('FAIL');
       finishBuild(target, 'FAIL');
       return;
     } finally {
       stopBuild();
     }
     updateProject(target.id, { built: files, files: files.map((f) => ({ path: f.path, size: f.contents.length })) });
+    remember('READY');
     finishBuild(target, 'READY');
     try {
       updateProject(target.id, { preview: inlineSite(files) });
@@ -176,20 +167,18 @@ export default function Workspace() {
     }
   }
 
-  async function runBuild(target, tab) {
+  async function runBuild(target) {
     startBuild(target);
     let deploymentId;
     try {
       deploymentId = await deploy(target.id);
     } catch (err) {
-      tab?.close();
       print(`Error: ${err.message}`);
       updateProject(target.id, { status: target.status }); // nothing was started
       setBusy(false);
       return;
     }
     updateProject(target.id, { deploymentId });
-    openDeploymentTab(deploymentId, tab, router);
 
     stopRef.current = watchBuild(
       target.subDomain,
@@ -217,34 +206,23 @@ export default function Workspace() {
 
   function handleDeploy() {
     if (project.browser) runBrowserBuild(project);
-    else runBuild(project, prepareDeploymentTab());
+    else runBuild(project);
   }
 
   async function handleCreate(name, gitURL) {
-    let created;
-    let tab;
-    if (apiOnline) {
-      tab = prepareDeploymentTab();
-      try {
-        created = withStatus(await createProject(name, gitURL));
-      } catch (err) {
-        tab?.close();
-        throw err;
-      }
-    } else {
-      created = createBrowserProject(name, gitURL);
-    }
+    const created = apiOnline
+      ? withStatus({ Deployment: [], ...(await createProject(name, gitURL)) })
+      : createBrowserProject(name, gitURL);
     setProjects((previous) => [created, ...previous.filter((p) => p.browser === created.browser && p.id !== created.id)]);
     setProjectId(created.id);
     dialogRef.current.close();
     if (created.browser) runBrowserBuild(created);
-    else runBuild(created, tab);
+    else runBuild(created);
   }
 
   function handleProjectChange(event) {
     const next = projects.find((p) => p.id === event.target.value);
     setProjectId(next.id);
-    setBuildResult('');
     setLogs(`Press Deploy to build ${next.name}.`);
     if (next.deploymentId) {
       loadSavedLogs(next.deploymentId, next.id);
@@ -253,183 +231,95 @@ export default function Workspace() {
 
   return (
     <>
-      <Workspace3D
-        selected={selectedPart}
-        buildStep={buildStep}
-        buildResult={buildResult}
-        project={project}
-        onSelect={pickPart}
-        controlRef={controlRef}
-      />
+      <main className="workspace">
+    <div className="space-bar">
+      <select
+        aria-label="Project"
+        value={projectId}
+        disabled={busy}
+        onChange={handleProjectChange}
+      >
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
 
-      <div className="scroll-stage">
-        <div className="workspace-stage-head">
-          <div className="workspace-viewport">
-            <div className="space-bar">
-              <select
-                aria-label="Project"
-                value={projectId}
-                disabled={busy}
-                onChange={handleProjectChange}
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+      <span className={`status ${project.status}`} role="status">
+        {project.browser && project.live && project.status === 'READY'
+          ? 'Built'
+          : statusText({ id: project.deploymentId, status: project.status }, project.liveDeploymentId)}
+      </span>
 
-              <span className={`status ${project.status}`} role="status">
-                {project.browser && project.live && project.status === 'READY'
-                  ? 'Built'
-                  : statusText({ id: project.deploymentId, status: project.status }, project.liveDeploymentId)}
-              </span>
+      {project.deploymentId && (
+        <Link
+          href={`/deployments/${project.deploymentId}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn btn-small btn-soft"
+        >
+          Open deployment ↗
+        </Link>
+      )}
 
-              {project.deploymentId && (
-                <Link
-                  href={`/deployments/${project.deploymentId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-small btn-soft"
-                >
-                  Open deployment ↗
-                </Link>
-              )}
+      {project.built && (
+        <button type="button" className="btn btn-small btn-soft" onClick={() => downloadSite(project.built, project.name)}>
+          Download site
+        </button>
+      )}
 
-              {project.built && (
-                <button type="button" className="btn btn-small btn-soft" onClick={() => downloadSite(project.built, project.name)}>
-                  Download site
-                </button>
-              )}
+      {!project.browser && project.live && (
+        <a
+          href={siteUrl(project.subDomain)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn btn-small btn-soft"
+        >
+          Open site ↗
+        </a>
+      )}
 
-              {!project.browser && project.live && (
-                <a
-                  href={siteUrl(project.subDomain)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn btn-small btn-soft"
-                >
-                  Open site ↗
-                </a>
-              )}
+      <button
+        type="button"
+        className="btn btn-small btn-soft"
+        disabled={busy}
+        onClick={() => dialogRef.current.showModal()}
+      >
+        New project
+      </button>
+      <button
+        type="button"
+        className="btn btn-small btn-light"
+        disabled={busy}
+        onClick={handleDeploy}
+      >
+        {busy ? 'Deploying…' : 'Deploy'}
+      </button>
+    </div>
 
-              <button
-                type="button"
-                className="btn btn-small btn-soft"
-                disabled={busy}
-                onClick={() => dialogRef.current.showModal()}
-              >
-                New project
-              </button>
-              <button
-                type="button"
-                className="btn btn-small btn-light"
-                disabled={busy}
-                onClick={handleDeploy}
-              >
-                {busy ? 'Deploying…' : 'Deploy'}
-              </button>
-            </div>
+        {busy && <BuildProgress activeStep={buildStep} status={project.status} />}
 
-            {busy && <BuildProgress activeStep={buildStep} status={project.status} />}
+        <Workspace3D selected={selectedPart} buildStep={buildStep} project={project} onSelect={pickPart} />
+        <ProjectStats project={project} busy={busy} />
 
-            <a className="scroll-cue" href="#workspace-sheet">
-              Scroll for details &amp; logs ↓
-            </a>
-
-            <div className="space-zoom">
-              <button
-                type="button"
-                className="btn btn-small btn-soft"
-                aria-label="Zoom out"
-                onClick={() => controlRef.current?.zoomOut()}
-              >
-                &minus;
-              </button>
-              <button
-                type="button"
-                className="btn btn-small btn-soft"
-                aria-label="Zoom in"
-                onClick={() => controlRef.current?.zoomIn()}
-              >
-                +
-              </button>
-              <button
-                type="button"
-                className="btn btn-small btn-soft"
-                onClick={() => controlRef.current?.reset()}
-              >
-                Reset
-              </button>
-            </div>
+        <section className="detail">
+          <div aria-live="polite">
+            <h2>{part.name}</h2>
+            <p>{part.text(project)}</p>
+            <code>{part.code(project)}</code>
           </div>
-        </div>
-
-        {/* Bottom sheet rises over the 3D workspace on scroll */}
-        <main className="bottom-sheet" id="workspace-sheet">
-          <div className="sheet-handle" aria-hidden="true" />
-
-          <div
-            className="dock"
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft') movePart(-1);
-              if (event.key === 'ArrowRight') movePart(1);
-            }}
-          >
-            <button
-              type="button"
-              className="btn btn-small btn-soft"
-              aria-label="Previous part"
-              onClick={() => movePart(-1)}
-            >
-              &larr;
-            </button>
-            <div className="tabs" ref={tabsRef}>
-              {PARTS.map(({ id, name }) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={selectedPart === id}
-                  onClick={() => pickPart(id)}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="btn btn-small btn-soft"
-              aria-label="Next part"
-              onClick={() => movePart(1)}
-            >
-              &rarr;
-            </button>
+          <div ref={previewRef}>
+            {project.preview && <SitePreview html={project.preview} name={project.name} />}
           </div>
-
-          <section className="band band-tight">
-            <div className="detail">
-              <div aria-live="polite">
-                <h3>{part.name}</h3>
-                <p>{part.text(project)}</p>
-                <code>{part.code(project)}</code>
-              </div>
-              <div ref={previewRef}>
-                {project.preview && <SitePreview html={project.preview} name={project.name} />}
-              </div>
-              <pre className="log" ref={logRef} tabIndex={0} aria-label="Build output">
-                {logs}
-              </pre>
-            </div>
-
-            <p className="note">
-              Drag an object to move it, or drag the space to turn it.{' '}
-              {apiOnline
-                ? 'Connected to API on :9002. Deploys open in a new page.'
-                : 'Builds run in this browser tab. Nothing is published.'}
-            </p>
-          </section>
-        </main>
-      </div>
+          <pre className="log" ref={logRef} tabIndex={0} aria-label="Build output">
+            {logs}
+          </pre>
+          <p className="note">
+            {apiOnline ? 'Connected to API on :9002.' : 'Builds run in this browser tab. Nothing is published.'}
+          </p>
+        </section>
+      </main>
 
       <dialog ref={dialogRef} aria-labelledby="workspace-dialog-title">
         <div className="sea">
