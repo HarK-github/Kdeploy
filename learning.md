@@ -348,3 +348,11 @@ Branch `versioned-deploys`. Read each commit with `git show <hash>`. To run the 
 - **Scroll without a library:** `.story` is 460vh tall and `.stage` is `position: sticky`. How far the track has moved decides the scene.
 - **Bug found by looking:** the soft edge between dark ink and light blue was closest to *green*, so green dots appeared in the browser bar. See `nearest`.
 - **Interview question:** why is the dot position kept in a plain array and not in React state? (It changes 60 times a second for thousands of dots. React only needs to know the scene and the address.)
+
+### 16. `2141c60` and `86f38cd` The light workspace
+- **Idea:** a game draws 60 pictures a second because everything moves. Our scene only changes when a build moves on, so `paint` runs from a React effect and not from an animation loop.
+- **Measure it:** count the calls to `drawElements` for 5 idle seconds. It's 0 now. The old loop drew the whole scene for every frame, also when nothing had changed.
+- **Look at:** `projectStats` in `lib/stats.js`. It takes plain data and returns plain data, so its test needs no browser and no API.
+- **Bug found by the test:** Deploy could slide under the fixed header, where a click lands on the header instead. `position: sticky` keeps the bar in view.
+- **Bug found by looking:** a red glow on a blue box looks purple. Change the color itself, not only the light it gives off.
+- **Interview question:** the page is smooth at 60 fps. Why can it still be too heavy? (It keeps the graphics card busy, which costs battery and heat, and takes power from everything else.)
