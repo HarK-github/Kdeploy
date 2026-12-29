@@ -20,6 +20,7 @@ services:
       - SITE_DOMAIN=${SITE_DOMAIN:-localhost}
       - BUILDER_IMAGE=harshkkk/kdeploy-builder:latest
       - BUILD_NETWORK=${COMPOSE_PROJECT_NAME}_builds
+      - S3_ENDPOINT=http://minio:9000
       - BUILD_S3_ENDPOINT=http://minio:9000
       - BUILD_REDIS_URL=redis://redis-server:6379
       - S3_SECRET_KEY=${S3_SECRET_KEY:-minioadmin}
