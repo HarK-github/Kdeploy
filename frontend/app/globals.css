@@ -16,6 +16,7 @@
   --dot-mask: linear-gradient(90deg, #000 3.7px, transparent 0) 0 0 / 5px 5px, linear-gradient(#000 3.7px, transparent 0) 0 0 / 5px 5px;
   --dot-line: linear-gradient(90deg, currentColor 3.7px, transparent 0) 0 100% / 5px 3.7px repeat-x;
   --sans: var(--font-geist), "Geist", system-ui, sans-serif;
+  --dots: var(--font-doto), var(--font-geist), sans-serif; /* main headings are made of dots, like the rest */
   --mono: var(--font-geist-mono), "Geist Mono", ui-monospace, monospace;
 }
 
@@ -32,10 +33,11 @@ body {
 h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 h1, .closing h2 {
-  font-size: clamp(36px, 5vw, 60px);
-  font-weight: 500;
-  line-height: 1.04;
-  letter-spacing: -.045em;
+  font-family: var(--dots);
+  font-size: clamp(38px, 5.2vw, 64px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -.06em;
   text-wrap: balance;
 }
 h2, h3 {
@@ -198,7 +200,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .paper { background: #f1f4fd; color: #0b1020; }
 .paper p { color: #414b66; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: start; gap: 32px 72px; padding: 112px 0; }
-.split h2, .facts h2 { font-size: clamp(30px, 3.6vw, 44px); line-height: 1.08; letter-spacing: -.035em; text-wrap: balance; }
+.split h2, .facts h2 { font: 900 clamp(36px, 4.4vw, 56px)/1 var(--dots); letter-spacing: -.06em; text-wrap: balance; }
 .split h2 + p { margin-top: 18px; font-size: 18px; line-height: 28px; }
 .rollback { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; }
 .rollback ul { display: grid; align-content: start; gap: 8px; }
