@@ -2,7 +2,7 @@ import Link from 'next/link';
 import HeroMatrix from '@/components/HeroMatrix';
 import RollbackDemo from '@/components/RollbackDemo';
 import Wave from '@/components/Wave';
-import { APP_NAME, ONLINE } from '@/lib/config';
+import { APP_NAME } from '@/lib/config';
 
 const FACTS = [
   { title: 'Watch it happen', text: 'Every line of the build appears as it is printed. If something breaks, the error is at the top, not buried in the log.' },
@@ -30,43 +30,10 @@ const FAQS = [
   },
 ];
 
-// Opens /new with the address filled in, so it works before any JavaScript has loaded.
-function RepoForm({ id }) {
-  return (
-    <form action="/new" className="repo-form">
-      <label htmlFor={id}>Git repository address</label>
-      <input id={id} name="repo" type="url" required placeholder="https://github.com/you/my-site" autoComplete="off" spellCheck={false} />
-      <button className="btn btn-light">Deploy</button>
-    </form>
-  );
-}
-
 export default function Home() {
   return (
     <>
-      <div className="sea landing-hero">
-        <Wave />
-        <nav className="nav" aria-label="Main">
-          <Link className="brand" href="/">{APP_NAME}</Link>
-          <div>
-            <Link href="/projects">Projects</Link>
-            <Link href="/workspace">Workspace</Link>
-            <Link className="btn btn-light btn-small" href="/new">New project</Link>
-          </div>
-        </nav>
-        <div className="hero-body">
-          <div>
-            <h1>Paste a repo. Get a live site.</h1>
-            <p className="lede">
-              {ONLINE
-                ? 'Try it here: your site is built in this browser tab. Run Kdeploy on your own machine for web addresses, versions and rollback.'
-                : 'Your project is built in its own container, on your own machine, and opens at its own address.'}
-            </p>
-            <RepoForm id="hero-repo" />
-          </div>
-          <HeroMatrix />
-        </div>
-      </div>
+      <HeroMatrix />
 
       <main>
         <section className="paper">
@@ -108,7 +75,7 @@ export default function Home() {
         <Wave flip />
         <div className="copy">
           <h2>What will you put online?</h2>
-          <RepoForm id="closing-repo" />
+          <Link className="btn btn-light btn-big" href="/new">Deploy a project</Link>
         </div>
         <footer>
           <p>{APP_NAME}</p>
