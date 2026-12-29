@@ -101,3 +101,13 @@ The commit numbers are from the branch `versioned-deploys`, where this was built
 - **On a Linux server** the storage and Redis ports should be closed to it, because they only listen on 127.0.0.1 (not tested). The API port is open, so sign-in must be on.
 - **Builds have the same problem:** they share a network with storage and Redis.
 - **How to fix it:** a firewall rule, or an outgoing proxy that every container must use. It has to check the address it really connects to: checking only the name fails, because the name can point somewhere else a moment later (DNS rebinding).
+
+### 18. The message broker, the worker and the job log
+- **Idea:** the API answers quickly and builds are slow, so they are two processes. The API adds a job to a queue in Redis (BullMQ), and `api/worker.js` takes jobs, 2 at a time.
+- **Why not only Redis:** our Redis saves nothing to disk. The `QUEUED` row is the promise, and the job is only a wake-up call. `requeueWaiting` adds lost jobs again. This replaces the queue of lesson 4, but its claim is still here.
+- **Look at:** `claim` in `worker.js`. A broker can deliver a job twice, so the job itself must be safe to repeat (idempotent). The row can leave `QUEUED` only once.
+- **Look at:** `makeLive` in `store.js`. `FOR UPDATE` locks the project, so READY, the live version and its event are saved together, and two builds that finish at once can't leave the older one live.
+- **The job log:** `DeploymentEvent` only gets new rows. The status says where a deployment is now, the events say how it got there. Its ID counts up, because two events can have the same time.
+- **Bug found by the test:** the deployment said READY a moment before the site was switched to it.
+- **Weak spot:** one worker process. A second one would end the builds of the first when it starts, because `failInterruptedBuilds` can't tell whose they are.
+- **Interview question:** the worker dies in the middle of a build. What happens? (It starts again, removes the old container, saves INTERRUPTED and FAIL, and the live site stays. It doesn't build again by itself, because the build may be what killed it.)
