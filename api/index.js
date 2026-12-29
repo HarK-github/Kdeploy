@@ -85,7 +85,10 @@ app.post('/project',async (req,res)=>{
 })
 
 app.post('/deploy', async (req,res)=>{
-    const {projectId} = req.body;
+    const { projectId } = req.body || {};
+    if (typeof projectId !== 'string') {
+        return res.status(400).json({ error: 'projectId is required' });
+    }
 
     const project = await prisma.project.findUnique({
         where: {id:projectId}
