@@ -1,7 +1,9 @@
+const http = require('http');
 const express = require('express')
 const httpp = require('http-proxy')
 const app = express()
-const proxy = httpp.createProxy();
+// Reuse connections to storage: opening one per request was most of the work.
+const proxy = httpp.createProxy({ agent: new http.Agent({ keepAlive: true, maxSockets: 100 }) });
 const keys = require('./keys.js');
 
 
