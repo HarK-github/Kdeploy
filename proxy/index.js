@@ -1,11 +1,17 @@
 const http = require('http');
 const express = require('express')
 const httpp = require('http-proxy')
+const redis = require('redis');
 const app = express()
 // Reuse connections to storage: opening one per request was most of the work.
 const agent = new http.Agent({ keepAlive: true, maxSockets: 100 });
 const proxy = httpp.createProxy({ agent });
 const keys = require('./keys.js');
+
+// disableOfflineQueue: without Redis, fail at once instead of leaving visitors waiting.
+const client = redis.createClient({ url: keys.redisClient, disableOfflineQueue: true });
+client.on('error', (err) => console.error('Redis Client Error:', err.message));
+client.connect().catch(() => {});
 
 const PORT = 8001
 const BASE_PATH = `${keys.s3endpoint}/${keys.s3bucket}/__outputs`;
@@ -18,8 +24,21 @@ function serveFile(req, res, folder) {
     });
 }
 
-app.use((req, res) => {
-    const folder = req.hostname.split('.')[0];
+// my-app.localhost -> live:my-app -> the folder of the live deployment.
+// Without a pointer the name is the folder: a preview link (<deploymentId>.localhost),
+// or a site deployed before versions existed.
+async function findFolder(name) {
+    return (await client.get(`live:${name}`)) || name;
+}
+
+app.use(async (req, res) => {
+    let folder;
+    try {
+        folder = await findFolder(req.hostname.split('.')[0]);
+    } catch (err) {
+        console.error('Live lookup failed:', err.message);
+        return res.status(503).send('Try again in a moment');
+    }
     const [path, query] = req.url.split('?');
     if (path.endsWith('/')) req.url = `${path}index.html${query ? `?${query}` : ''}`;
     res.locals.folder = folder;
@@ -35,7 +54,8 @@ proxy.on('proxyRes', (file, req, res) => {
         req.url = '/index.html';
         return serveFile(req, res, res.locals.folder);
     }
-    res.writeHead(file.statusCode, file.headers);
+    // The same address shows another version after a deploy, so browsers must check before reusing a file.
+    res.writeHead(file.statusCode, { ...file.headers, 'cache-control': 'no-cache' });
     file.pipe(res);
 })
 
