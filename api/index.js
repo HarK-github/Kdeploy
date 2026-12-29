@@ -1,14 +1,38 @@
 const express = require('express');
 const http = require('http');
+const crypto = require('crypto');
 const { Server } = require('socket.io');
 const Docker = require('dockerode');
 const {generateSlug} = require('random-word-slugs');
 const redis = require("redis")
-const { validWebhook, pushedRepo } = require('./github.js');
+const {
+    sameText, validWebhook, pushedRepo, SESSION_MS, createSession, readSession, readCookie, fetchLogin,
+} = require('./github.js');
 const { S3Client, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const app = express()
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } }); 
+
+const FRONTEND_URL = process.env.FRONTEND_URL || `http://${process.env.SITE_DOMAIN || 'localhost'}:3000`;
+// Sign-in is on when these are set. Without them the API is open, which is only fine on your own computer.
+const { GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET } = process.env;
+const ALLOWED_USERS = (process.env.GITHUB_USERS || '').toLowerCase().split(',').map((name) => name.trim()).filter(Boolean);
+if (GITHUB_CLIENT_ID && (!GITHUB_CLIENT_SECRET || ALLOWED_USERS.length === 0)) {
+    throw new Error('Sign-in needs GITHUB_CLIENT_SECRET and GITHUB_USERS too');
+}
+
+// Deployed sites share a domain with the API, so browsers send them our cookie.
+// Checking the Origin stops those sites from using it.
+const allowedOrigin = (req) => !req.headers.origin || req.headers.origin === FRONTEND_URL;
+
+function signedInUser(req) {
+    const login = readSession(GITHUB_CLIENT_SECRET, readCookie(req, 'session'));
+    return login && ALLOWED_USERS.includes(login.toLowerCase()) ? login : null; // removing a name signs them out
+}
+
+const io = new Server(server, {
+    cors: { origin: FRONTEND_URL, credentials: true },
+    allowRequest: (req, done) => done(null, allowedOrigin(req) && (!GITHUB_CLIENT_ID || Boolean(signedInUser(req)))),
+});
 const cors = require('cors')
 const {z} = require('zod');
 const {PrismaClient} = require('@prisma/client');
@@ -283,7 +307,55 @@ app.post('/webhooks/github', express.raw({ type: '*/*', limit: '25mb' }), async 
 });
 
 app.use(express.json());
-app.use(cors())
+app.use(cors({ origin: FRONTEND_URL, credentials: true }))
+
+const COOKIE = { httpOnly: true, sameSite: 'lax', secure: FRONTEND_URL.startsWith('https:') };
+
+app.get('/auth/github', (req, res) => {
+    if (!GITHUB_CLIENT_ID) return res.redirect(FRONTEND_URL);
+    // The same random value must come back, so nobody can finish a sign-in they didn't start.
+    const state = crypto.randomUUID();
+    res.cookie('state', state, { ...COOKIE, maxAge: 10 * 60 * 1000 });
+    res.redirect(`https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id: GITHUB_CLIENT_ID, state })}`);
+});
+
+app.get('/auth/callback', async (req, res) => {
+    const { code, state } = req.query;
+    const expected = readCookie(req, 'state');
+    if (!GITHUB_CLIENT_ID || !code || !expected || !sameText(expected, state)) {
+        return res.status(400).send('This sign-in link has expired. Go back and try again.');
+    }
+    res.clearCookie('state', COOKIE);
+    let login;
+    try {
+        login = await fetchLogin(GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, code);
+    } catch (err) {
+        console.error('Sign-in error:', err.message);
+        return res.status(502).send("GitHub couldn't sign you in. Go back and try again.");
+    }
+    if (!ALLOWED_USERS.includes(login.toLowerCase())) {
+        return res.status(403).send('This account may not use this server. Its owner can add you to GITHUB_USERS.');
+    }
+    res.cookie('session', createSession(GITHUB_CLIENT_SECRET, login), { ...COOKIE, maxAge: SESSION_MS });
+    res.redirect(`${FRONTEND_URL}/projects`);
+});
+
+// Everything below this line needs a signed-in user, when sign-in is on.
+app.use((req, res, next) => {
+    if (!allowedOrigin(req)) return res.status(403).json({ error: 'Wrong origin' });
+    if (GITHUB_CLIENT_ID) {
+        req.user = signedInUser(req);
+        if (!req.user) return res.status(401).json({ error: 'Sign in first' });
+    }
+    next();
+});
+
+app.get('/me', (req, res) => res.json({ status: 'success', data: { login: req.user || null } }));
+
+app.post('/logout', (req, res) => {
+    res.clearCookie('session', COOKIE);
+    return res.json({ status: 'success', data: {} });
+});
 
 app.post('/project',async (req,res)=>{
     const schema = z.object({
