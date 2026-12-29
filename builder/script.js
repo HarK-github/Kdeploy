@@ -1,5 +1,5 @@
 const keys = require('./keys.js')
-const {spawn} = require('child_process');
+const {spawn, execFileSync} = require('child_process');
 const fs = require('fs');
 const {S3Client,PutObjectCommand} = require('@aws-sdk/client-s3');
 const path= require('path');
@@ -57,6 +57,8 @@ async function init() {
         try {
             await publishLog(`Cloning ${GIT_REPO_URL}`, 'clone');
             await run('git', ['clone', GIT_REPO_URL, outDirPath], {}, 'clone');
+            const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: outDirPath }).toString().trim();
+            await publishLog(`Commit ${commit.slice(0, 7)}`, 'clone', { commit });
 
             await publishLog('Installing dependencies...', 'install');
             await run('npm', ['install'], { cwd: outDirPath }, 'install');
@@ -75,7 +77,7 @@ async function init() {
                 if (stat.isDirectory()) continue;
 
                 const fileStream = fs.createReadStream(fullPath);
-                const s3Key = `__outputs/${PROJECT_ID}/${filePath}`;
+                const s3Key = `__outputs/${DEPLOYMENT_ID}/${filePath}`;
                 const command = new PutObjectCommand({
                     Bucket: 'build-bucket',
                     Key: s3Key,

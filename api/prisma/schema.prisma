@@ -19,6 +19,7 @@ model Project{
   gitURL String  @map("git_url")
   subDomain String @map("subdomain")
   customDomain String? @map("custom_domain")
+  liveDeploymentId String? @map("live_deployment_id") // the version visitors see
   Deployment Deployment[]
 }
 
@@ -36,6 +37,8 @@ model Deployment {
   projectId  String           @map("project_id")
   status     DeploymentStatus @default(NOT_STARTED)
   files      Json?
+  commitSha  String?          @map("commit_sha")
+  available  Boolean          @default(false) // its files are still in storage
   createdAt  DateTime         @default(now()) @map("created_at")
   startedAt  DateTime?        @map("started_at")
   finishedAt DateTime?        @map("finished_at")
