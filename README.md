@@ -37,7 +37,7 @@ and open the site on its own subdomain.
 - **A subdomain per project:** each project gets a generated name, such as `my-slug.localhost:8001`.
 - **Versions and rollback:** every deploy keeps its own files and preview link. Going back only moves a pointer, so nothing is rebuilt.
 - **Build queue:** 2 builds run at once and the rest wait, also through a restart.
-- **Functions:** `.wasm` files in `dist/api/` answer requests to `/api/<name>`.
+- **Node servers:** an Express app gets its own container, and replaces the old version only once it answers. WebSockets work too.
 - **Deploy on push, build variables and GitHub sign-in:** see [Put it on a server](#put-it-on-a-server).
 - **Workspace:** browse the published files, compare versions, go back to an older one, and follow a build in its log.
 
@@ -53,7 +53,6 @@ and open the site on its own subdomain.
 | [`api/`](api) | Saves projects and deployments, starts builds, sends logs to the browser | 9002 |
 | [`builder/`](builder) | The image each build runs in: clone, install, build, upload | none |
 | [`proxy/`](proxy) | Finds the live version of a subdomain and serves its files | 8001 |
-| [`functions/`](functions) | Runs WebAssembly functions for `/api/*` | none |
 
 Docker Compose also runs Postgres (5432), Redis (6379) and MinIO (9000, with its console on 9001).
 
@@ -76,8 +75,7 @@ flowchart LR
     visitor(["Visitor"]) -->|"my-slug.localhost"| proxy["Proxy"]
     proxy -->|"which version is live?"| redis
     proxy --> files
-    proxy -->|"/api/*"| functions["Functions"]
-    functions --> files
+    proxy --> servers["Deployed Node servers"]
 ```
 
 A failed build never moves the pointer, so the live site stays as it was. `<deployment ID>.localhost:8001` is a preview link for any stored version. The newest 5 versions are kept, plus the live one.
@@ -112,7 +110,10 @@ npm run dev
 
 Open [localhost:3000](http://localhost:3000), choose **New project**, and paste the HTTPS URL of a public repository.
 
-The repository needs a `package.json` at its root, and `npm run build` must write a static site to `dist/`. A standard Vite app works as it is.
+The repository needs a `package.json` at its root, and one of these:
+
+- **A static site:** `npm run build` writes it to `dist/`. A standard Vite app works as it is.
+- **A Node server:** `npm start` runs it, for example with `node server.js`, and it listens on `process.env.PORT`.
 
 ## Put it on a server
 
@@ -164,12 +165,13 @@ socket.on('status', (event) => console.log(event)); // { deploymentId, status, s
 
 - Everyone in `GITHUB_USERS` sees and controls every project.
 - The API controls Docker through its socket, and builds run whatever code the repository contains. A hostile build could reach storage and Redis.
-- Functions run on Node's WASI, which isn't a secure sandbox for untrusted code.
-- Build variables are stored as plain text.
+- Deployed Node servers have full network access. With Docker Desktop they can also reach Kdeploy's own API, storage and Redis.
+- Project variables are stored as plain text.
 
 It also has these limits for now:
 
-- Only public repositories that build to static files are supported.
+- Only public repositories are supported, and the app must be in the top folder.
+- A server's container is replaced on every deploy, so files it saved are lost. Use a hosted database.
 - Traffic isn't encrypted (plain HTTP).
 
 ## Tests
@@ -179,7 +181,6 @@ Start the stack, then:
 ```sh
 node --test test/              # the whole path, from Git to the finished site
 cd api && npm test             # webhook signatures and sessions
-cd functions && npm test       # function limits, needs Go
 cd frontend && npm test
 ```
 
