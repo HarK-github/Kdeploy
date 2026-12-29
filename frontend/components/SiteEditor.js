@@ -2,11 +2,11 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import Icon from '@/components/Icon';
-import { formatBytes, formatDuration, getFile, siteHost, siteUrl, statusText, timeAgo } from '@/lib/api';
+import { formatBytes, formatDuration, getFile, getOutput, hasPreview, siteHost, siteUrl, statusText, timeAgo } from '@/lib/api';
 import { PIPELINE_STEPS, repoSlug } from '@/lib/architecture';
 import { toTree } from '@/lib/browserBuild';
 import { APP_NAME } from '@/lib/config';
-import { findError } from '@/lib/logs';
+import { cleanLogLine, findError } from '@/lib/logs';
 import { fileKinds, kindOf, projectStats } from '@/lib/stats';
 
 // Loaded when its tab is opened, so the editor itself stays light.
@@ -80,7 +80,7 @@ function Details({ project, version, isLive, busy, onClose, onPreview, onFiles, 
     ['Started', new Date(version.createdAt).toLocaleString()],
     ['Build time', formatDuration(version.startedAt, version.finishedAt)],
     ['Files', version.files && `${version.files.length}, ${formatBytes(sizeOf(version.files))}`],
-    ['Its own address', version.available && <a href={siteUrl(version.id)} target="_blank" rel="noopener noreferrer">{siteHost(version.id)}</a>],
+    ['Its own address', hasPreview(version) && <a href={siteUrl(version.id)} target="_blank" rel="noopener noreferrer">{siteHost(version.id)}</a>],
   ];
   return (
     <aside className="ed-details" aria-label="Version details">
@@ -96,12 +96,32 @@ function Details({ project, version, isLive, busy, onClose, onPreview, onFiles, 
       </dl>
       <div>
         {version.available && !isLive && <button type="button" className="ed-button ed-deploy" disabled={busy} onClick={() => onMakeLive(version)}>Make live</button>}
-        {version.available && <button type="button" className="ed-button" onClick={() => onPreview(version.id)}>Preview</button>}
-        {version.available && <button type="button" className="ed-button" onClick={() => onFiles(version.id)}>Show its files</button>}
+        {hasPreview(version) && <button type="button" className="ed-button" onClick={() => onPreview(version.id)}>Preview</button>}
+        {hasPreview(version) && <button type="button" className="ed-button" onClick={() => onFiles(version.id)}>Show its files</button>}
         {!project.browser && <Link className="ed-button" href={`/deployments/${version.id}`}>Full log</Link>}
       </div>
     </aside>
   );
+}
+
+// What the live server prints, asked for again every 3 seconds while the tab is open.
+function AppLog({ id }) {
+  const [text, setText] = useState('Loading...');
+  const ref = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => getOutput(id)
+      .then((log) => active && setText(log || 'The server has printed nothing yet.'))
+      .catch((err) => active && setText(`Error: ${err.message}`));
+    load();
+    const timer = setInterval(load, 3000);
+    return () => { active = false; clearInterval(timer); };
+  }, [id]);
+
+  useEffect(() => { ref.current.scrollTop = ref.current.scrollHeight; }, [text]);
+
+  return <pre ref={ref} tabIndex={0} aria-label="App log">{text.split('\n').map(cleanLogLine).join('\n')}</pre>;
 }
 
 function Overview({ project, live, chosen, onChoose, ...actions }) {
@@ -225,7 +245,7 @@ export default function SiteEditor({ projects, project, busy, buildStep, logs, n
       <aside className="ed-side" aria-label="Explorer">
         <h2>{isLive ? 'Files' : `Files from ${timeAgo(picked.createdAt)}`}</h2>
         {!isLive && <button type="button" className="row" onClick={() => setPickedId(null)}>Back to the live files</button>}
-        {files.length === 0 && <p>Your published files show up here.</p>}
+        {files.length === 0 && <p>{live?.isServer ? 'This project is a server, so it has no published files.' : 'Your published files show up here.'}</p>}
         <Tree folder={toTree(files.map((f) => ({ path: f.path, contents: f })))} openPath={tab === 'file' ? file : ''} onOpen={(path) => { setFile(path); setTab('file'); }} />
       </aside>
 
@@ -285,6 +305,7 @@ export default function SiteEditor({ projects, project, busy, buildStep, logs, n
         <div className="ed-tabs">
           <button type="button" aria-current={panel === 'log' || undefined} onClick={() => setPanel('log')}>Build log</button>
           <button type="button" aria-current={panel === 'problems' || undefined} onClick={() => setPanel('problems')}>Problems{problems.length > 0 && ` (${problems.length})`}</button>
+          {live?.isServer && <button type="button" aria-current={panel === 'app' || undefined} onClick={() => setPanel('app')}>App log</button>}
           {busy && (
             <ol aria-label="Build steps">
               {PIPELINE_STEPS.map(({ title }, i) => (
@@ -294,7 +315,9 @@ export default function SiteEditor({ projects, project, busy, buildStep, logs, n
           )}
           <button type="button" className="ed-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>{folded ? 'Show' : 'Hide'}</button>
         </div>
-        {folded ? null : panel === 'log' ? (
+        {folded ? null : panel === 'app' && live?.isServer ? (
+          <AppLog id={live.id} />
+        ) : panel === 'log' || panel === 'app' ? (
           <pre ref={logRef} tabIndex={0} aria-label="Build output">{logs}</pre>
         ) : (
           <pre tabIndex={0} aria-label="Problems" className={problems.length ? 'bad' : undefined}>
