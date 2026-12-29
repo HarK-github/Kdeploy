@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import BuildVariables from '@/components/BuildVariables';
 import SiteFrame from '@/components/SiteFrame';
 import SpeederLoader from '@/components/SpeederLoader';
-import { deploy, formatDuration, getProjects, isOnline, isRunning, makeLive, siteHost, siteUrl, statusText, timeAgo } from '@/lib/api';
+import { deploy, formatDuration, getProjects, hasPreview, isOnline, isRunning, makeLive, siteHost, siteUrl, statusText, timeAgo } from '@/lib/api';
 
 export default function Project() {
   const { id } = useParams();
@@ -83,7 +83,7 @@ export default function Project() {
 
       <div className="project-view">
         <section aria-label="Preview">
-          <SiteFrame url={picked?.available ? siteUrl(picked.id) : online && siteUrl(project.subDomain)} name={project.name} zoom={0.55}>
+          <SiteFrame url={hasPreview(picked) ? siteUrl(picked.id) : online && siteUrl(project.subDomain)} name={project.name} zoom={0.55}>
             Your site appears here after the first successful deploy.
           </SiteFrame>
           <div className="frame-bar">

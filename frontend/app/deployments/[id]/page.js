@@ -8,6 +8,7 @@ import {
   formatBytes,
   formatDuration,
   getDeployment,
+  hasPreview,
   makeLive,
   siteHost,
   siteUrl,
@@ -190,13 +191,13 @@ export default function Deployment() {
 
       {status === 'READY' && (
         <div className="result">
-          <SiteFrame url={siteUrl(deployment.available ? id : subDomain)} name={project.name} zoom={0.5} />
+          <SiteFrame url={siteUrl(hasPreview(deployment) ? id : subDomain)} name={project.name} zoom={0.5} />
           <dl>
             <div>
               <dt>Address</dt>
               <dd><a href={siteUrl(subDomain)} target="_blank" rel="noopener noreferrer">{siteHost(subDomain)}</a></dd>
             </div>
-            {deployment.available && (
+            {hasPreview(deployment) && (
               <div>
                 <dt>This version only</dt>
                 <dd><a href={siteUrl(id)} target="_blank" rel="noopener noreferrer">Preview link ↗</a></dd>

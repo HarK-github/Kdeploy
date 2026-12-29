@@ -54,6 +54,12 @@ export const getDeployment = async (id) =>
 // The start of a published file: { text, cut }. cut means there's more.
 export const getFile = (id, path) => request(`/deployments/${id}/file?path=${encodeURIComponent(path)}`);
 
+// What a deployed server printed lately.
+export const getOutput = async (id) => (await request(`/deployments/${id}/output`)).text;
+
+// Files stay in storage, so every version has its own address. Of a server only the live version runs.
+export const hasPreview = (deployment) => Boolean(deployment?.available && !deployment.isServer);
+
 export const createProject = async (name, gitURL) =>
   ONLINE ? createBrowserProject(name, gitURL) : (await request('/project', { name, gitURL })).project;
 
