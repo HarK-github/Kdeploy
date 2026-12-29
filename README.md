@@ -36,7 +36,8 @@ and open the site on its own subdomain.
 - **Live logs:** build output reaches the browser as it is printed.
 - **A subdomain per project:** each project gets a generated name, such as `my-slug.localhost:8001`.
 - **Versions and rollback:** every deploy keeps its own files and preview link. Going back only moves a pointer, so nothing is rebuilt.
-- **Build queue:** 2 builds run at once and the rest wait, also through a restart.
+- **Build queue:** a separate worker takes jobs from a BullMQ queue, 2 at a time. Restarting the API doesn't stop a build, and a job that Redis loses is added again.
+- **Job log:** every step of a deployment is saved in a table: queued, started, ready or failed, live, interrupted.
 - **Node servers:** an Express app gets its own container, and replaces the old version only once it answers. WebSockets work too.
 - **Deploy on push, build variables and GitHub sign-in:** see [Put it on a server](#put-it-on-a-server).
 - **Workspace:** browse the published files, compare versions, go back to an older one, and follow a build in its log.
@@ -44,13 +45,14 @@ and open the site on its own subdomain.
 ## Architecture
 
 <div align="center">
-<img src="docs/images/architecture.excalidraw.svg" alt="The frontend calls the API. The API saves to Postgres and starts a build container, which clones the repository, publishes logs to Redis and uploads files to MinIO. The proxy serves those files to visitors." width="100%">
+<img src="docs/images/architecture.excalidraw.svg" alt="The frontend calls the API. The API saves to Postgres and adds a job to a queue in Redis. The worker takes the job and starts a build container, which clones the repository, publishes logs to Redis and uploads files to MinIO. The proxy serves those files to visitors." width="100%">
 </div>
 
 | Folder | Role | Port |
 | --- | --- | --- |
 | [`frontend/`](frontend) | Next.js app: projects, live logs and the workspace | 3000 |
-| [`api/`](api) | Saves projects and deployments, starts builds, sends logs to the browser | 9002 |
+| [`api/`](api) | Saves projects and deployments, adds build jobs to the queue, sends logs to the browser | 9002 |
+| [`api/worker.js`](api/worker.js) | Takes jobs from the queue, runs the builds, saves their logs. Same image as the API | none |
 | [`builder/`](builder) | The image each build runs in: clone, install, build, upload | none |
 | [`proxy/`](proxy) | Finds the live version of a subdomain and serves its files | 8001 |
 
@@ -59,19 +61,21 @@ Docker Compose also runs Postgres (5432), Redis (6379) and MinIO (9000, with its
 ### One deployment, step by step
 
 <div align="center">
-<img src="docs/images/deployment.excalidraw.svg" alt="A deployment is queued, then a container starts, clones, builds and uploads. Exit code 0 means READY, anything else means FAIL. Build output goes through Redis and the API to the browser." width="100%">
+<img src="docs/images/deployment.excalidraw.svg" alt="A deployment is saved in Postgres and queued in Redis. The worker starts a container, which clones, builds and uploads. Exit code 0 means READY, anything else means FAIL. Build output goes through Redis to the browser, and to the worker, which saves it." width="100%">
 </div>
 
 The container's exit code decides the result, so a failed clone, install, build or upload is saved as `FAIL`.
+
+Postgres is the source of truth and the job in Redis only wakes the worker. The worker first claims the row (`QUEUED` to `INPROGRESS`), so a job that arrives twice is built once. Every minute it also adds waiting rows to the queue again, in case Redis lost their jobs.
 
 ### Versions and rollback
 
 ```mermaid
 flowchart LR
     build["Builder"] -->|"uploads to its own folder"| files[("MinIO<br/>__outputs/deployment ID/")]
-    build -->|"exit code 0"| api["API"]
-    api -->|"live version"| postgres[("Postgres")]
-    api -->|"live:my-slug = deployment ID"| redis[("Redis")]
+    build -->|"exit code 0"| worker["Worker"]
+    worker -->|"live version"| postgres[("Postgres")]
+    worker -->|"live:my-slug = deployment ID"| redis[("Redis")]
     visitor(["Visitor"]) -->|"my-slug.localhost"| proxy["Proxy"]
     proxy -->|"which version is live?"| redis
     proxy --> files
@@ -83,7 +87,7 @@ A failed build never moves the pointer, so the live site stays as it was. `<depl
 ### Database
 
 <div align="center">
-<img src="docs/images/database.excalidraw.svg" alt="A project has many deployments. Each deployment has a status: NOT_STARTED, QUEUED, INPROGRESS, READY or FAIL." width="100%">
+<img src="docs/images/database.excalidraw.svg" alt="A project has many deployments. Each deployment has a status, many log lines and many events: QUEUED, STARTED, READY, FAIL, LIVE or INTERRUPTED." width="100%">
 </div>
 
 > To edit a diagram, open its `.excalidraw.svg` file from [`docs/images/`](docs/images) in [Excalidraw](https://excalidraw.com). When you export, choose SVG and turn on **Embed scene**.
