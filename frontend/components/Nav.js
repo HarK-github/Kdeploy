@@ -10,13 +10,13 @@ import { APP_NAME, ONLINE } from '@/lib/config';
 export default function Nav() {
   const pathname = usePathname();
   const [login, setLogin] = useState(null);
-  const isLanding = pathname === '/';
+  const hidden = pathname === '/' || pathname === '/workspace'; // these have their own bar
 
   useEffect(() => {
-    if (!ONLINE && !isLanding) getLogin().then(setLogin).catch(() => {});
-  }, [isLanding]);
+    if (!ONLINE && !hidden) getLogin().then(setLogin).catch(() => {});
+  }, [hidden]);
 
-  if (isLanding) return null;
+  if (hidden) return null;
 
   return (
     <header className="sea sub-banner">
@@ -24,9 +24,7 @@ export default function Nav() {
       <nav className="nav" aria-label="Main">
         <Link className="brand" href="/">{APP_NAME}</Link>
         <div>
-          <Link href="/workspace" aria-current={pathname === '/workspace' ? 'page' : undefined}>
-            Workspace
-          </Link>
+          <Link href="/workspace">Workspace</Link>
           <Link href="/projects" aria-current={pathname === '/projects' ? 'page' : undefined}>
             Projects
           </Link>
