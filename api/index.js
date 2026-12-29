@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const Docker = require('dockerode');
 const {generateSlug} = require('random-word-slugs');
 const redis = require("redis")
+const { validWebhook, pushedRepo } = require('./github.js');
 const { S3Client, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const app = express()
 const server = http.createServer(app);
@@ -257,6 +258,29 @@ io.on('connection', (socket) => {
 });
 
 
+
+// Deploy on push. Before express.json(), because the signature covers the raw bytes.
+app.post('/webhooks/github', express.raw({ type: '*/*', limit: '25mb' }), async (req, res) => {
+    const secret = process.env.GITHUB_WEBHOOK_SECRET;
+    if (!secret) return res.status(404).json({ error: 'Webhooks are not set up' });
+    if (!validWebhook(secret, req.body, req.get('x-hub-signature-256'))) {
+        return res.status(401).json({ error: 'Wrong signature' });
+    }
+    if (req.get('x-github-event') !== 'push') return res.json({ status: 'ignored' });
+
+    let push;
+    try {
+        push = JSON.parse(req.body);
+    } catch {
+        return res.status(400).json({ error: 'Set the webhook content type to application/json' });
+    }
+    const projects = await prisma.project.findMany({
+        where: { OR: pushedRepo(push).map((url) => ({ gitURL: { equals: url, mode: 'insensitive' } })) },
+    });
+    const deployments = [];
+    for (const project of projects) deployments.push((await queueDeployment(project)).id);
+    return res.json({ status: 'queued', data: { deployments } });
+});
 
 app.use(express.json());
 app.use(cors())

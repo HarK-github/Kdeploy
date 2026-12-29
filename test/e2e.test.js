@@ -7,6 +7,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { createHmac } = require('crypto');
 const { execFileSync } = require('child_process');
 
 const API = 'http://localhost:9002';
@@ -180,6 +181,26 @@ test('build variables reach the build, and nothing else does', async () => {
     assert.deepEqual(JSON.parse((await visit(project.subDomain)).body), ['from env = "ok"', null]);
     assert.equal(deployed.project.env, undefined);
     assert.deepEqual((await api(url)).env, { VITE_TITLE: 'from env = "ok"' });
+});
+
+test('a push to the default branch deploys', async (t) => {
+    const secret = process.env.GITHUB_WEBHOOK_SECRET;
+    if (!secret) return t.skip('Set GITHUB_WEBHOOK_SECRET to the same value as the API');
+    const push = async (ref, key = secret) => {
+        const clone_url = `http://host.docker.internal:${gitServer.address().port}/repo.git`;
+        const body = JSON.stringify({ ref, repository: { default_branch: 'main', clone_url, html_url: clone_url.slice(0, -4) } });
+        const signature = `sha256=${createHmac('sha256', key).update(body).digest('hex')}`;
+        const headers = { 'Content-Type': 'application/json', 'X-GitHub-Event': 'push', 'X-Hub-Signature-256': signature };
+        const res = await fetch(`${API}/webhooks/github`, { method: 'POST', headers, body });
+        return { status: res.status, ...(await res.json()).data };
+    };
+    assert.equal((await push('refs/heads/main', 'wrong')).status, 401);
+    assert.deepEqual((await push('refs/heads/other')).deployments, []);
+    commit('pushed', { 'build.js': "require('fs').cpSync('public', 'dist', { recursive: true })" });
+    const { deployments } = await push('refs/heads/main');
+    assert.equal(deployments.length, 1);
+    assert.equal((await finished(deployments[0])).status, 'READY');
+    assert.equal((await visit(project.subDomain)).body, '<h1>pushed</h1>');
 });
 
 test('bad input', async () => {
