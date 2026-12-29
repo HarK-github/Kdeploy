@@ -8,6 +8,7 @@ const redis = require("redis")
 const {
     sameText, validWebhook, pushedRepo, SESSION_MS, createSession, readSession, readCookie, fetchLogin,
 } = require('./github.js');
+const servers = require('./servers.js');
 const { S3Client, GetObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const app = express()
 const server = http.createServer(app);
@@ -92,26 +93,37 @@ async function initRedis() {
 const containerName = (deploymentId) => `kdeploy-build-${deploymentId}`;
 
 // Goes the same way as build output: to the browser and to the saved logs.
-const publishLog = (deployment, log) =>
-    client.publish(`log:${deployment.project.subDomain}`, JSON.stringify({ log, deploymentId: deployment.id }));
+const publishLog = (deployment, log, stage) =>
+    client.publish(`log:${deployment.project.subDomain}`, JSON.stringify({ log, stage, deploymentId: deployment.id }));
+
+// What the proxy reads: a folder in storage, or a server's container.
+const livePointer = ({ id, isServer }) => (isServer ? `app:${id}` : id);
 
 // Postgres is the source of truth, Redis is the fast copy the proxy reads on every visit.
-async function makeLive(project, deploymentId) {
-    await prisma.project.update({ where: { id: project.id }, data: { liveDeploymentId: deploymentId } });
-    await client.set(`live:${project.subDomain}`, deploymentId);
+async function makeLive(project, deployment) {
+    const { liveDeploymentId: old } = await prisma.project.findUnique({ where: { id: project.id } });
+    await prisma.project.update({ where: { id: project.id }, data: { liveDeploymentId: deployment.id } });
+    await client.set(`live:${project.subDomain}`, livePointer(deployment));
+    // Not awaited: the old server gets 10 seconds to finish its last answers.
+    if (old && old !== deployment.id) servers.stop(old).catch((err) => console.error(`Stop ${old} error:`, err));
 }
 
 // Redis keeps nothing on disk, so write every pointer again each time it connects.
 client.on('ready', async () => {
     try {
         const projects = await prisma.project.findMany({ where: { liveDeploymentId: { not: null } } });
-        for (const project of projects) await client.set(`live:${project.subDomain}`, project.liveDeploymentId);
+        const live = await prisma.deployment.findMany({ where: { id: { in: projects.map((p) => p.liveDeploymentId) } } });
+        for (const project of projects) {
+            const deployment = live.find(({ id }) => id === project.liveDeploymentId);
+            if (deployment) await client.set(`live:${project.subDomain}`, livePointer(deployment));
+        }
     } catch (err) {
         console.error('Restore live pointers error:', err);
     }
 });
 
 async function deleteFiles(deploymentId) {
+    await servers.remove(deploymentId);
     const Prefix = `__outputs/${deploymentId}/`;
     for (;;) {
         // Lists and deletes up to 1000 files at a time, until none are left.
@@ -150,7 +162,8 @@ async function finishDeployment(deployment, status) {
         const newer = await prisma.deployment.findFirst({
             where: { projectId: deployment.projectId, status: 'READY', createdAt: { gt: deployment.createdAt } },
         });
-        if (!newer) await makeLive(deployment.project, deployment.id);
+        if (!newer) await makeLive(deployment.project, deployment);
+        else if (deployment.isServer) await servers.stop(deployment.id);
     }
     const { liveDeploymentId } = await prisma.project.findUnique({ where: { id: deployment.projectId } });
     io.to(`log:${deployment.project.subDomain}`).emit('status', {
@@ -160,6 +173,7 @@ async function finishDeployment(deployment, status) {
         finishedAt,
         available,
         commitSha,
+        isServer: deployment.isServer,
         liveDeploymentId,
     });
 }
@@ -215,6 +229,23 @@ async function takeNextDeployment() {
     return { ...next, startedAt };
 }
 
+// The first start is part of the build: a server that doesn't answer never replaces the live one.
+async function startServer(deployment) {
+    deployment.isServer = true;
+    await prisma.deployment.update({ where: { id: deployment.id }, data: { isServer: true } });
+    await publishLog(deployment, 'Starting the server...', 'upload');
+    try {
+        await servers.start(deployment.id);
+        await publishLog(deployment, 'The server answers.', 'ready');
+        return true;
+    } catch (err) {
+        console.error(`Start ${deployment.id} error:`, err.message);
+        await publishLog(deployment, await servers.readLog(deployment.id, 50), 'upload');
+        await publishLog(deployment, "Err: The server didn't answer within 60 seconds. It must listen on process.env.PORT, on all addresses.", 'fail');
+        return false;
+    }
+}
+
 async function runBuild(deployment) {
     const { project } = deployment;
     let ok = false;
@@ -234,7 +265,7 @@ async function runBuild(deployment) {
                 `S3_SECRET_KEY=${process.env.S3_SECRET_KEY || 'minioadmin'}`,
                 `REDIS_CLIENT=${process.env.BUILD_REDIS_URL || 'redis://host.docker.internal:6379'}`,
             ],
-            HostConfig: { AutoRemove: true, NetworkMode: process.env.BUILD_NETWORK },
+            HostConfig: { NetworkMode: process.env.BUILD_NETWORK },
         });
         const exit = container.wait({ condition: 'next-exit' });
         exit.catch(() => {}); // when start() fails, nobody awaits it
@@ -246,9 +277,12 @@ async function runBuild(deployment) {
         }, BUILD_TIMEOUT_MS);
         const result = await exit.finally(() => clearTimeout(timer));
         ok = result.StatusCode === 0;
+        if (ok && (await servers.create(deployment, container, BUILDER_IMAGE))) ok = await startServer(deployment);
     } catch (err) {
         console.error(`Build ${deployment.id} error:`, err);
+        ok = false;
         await publishLog(deployment, "Err: Couldn't run the build container. Check the API logs.").catch(() => {});
+    } finally {
         await container?.remove({ force: true }).catch(() => {});
     }
     await finishDeployment(deployment, ok ? 'READY' : 'FAIL');
@@ -425,7 +459,13 @@ app.post('/deployments/:id/live', async (req, res) => {
     });
     if (!deployment) return res.status(404).json({ error: 'Deployment not found' });
     if (!deployment.available) return res.status(409).json({ error: 'The files of this version are gone. Deploy again instead.' });
-    await makeLive(deployment.project, deployment.id);
+    try {
+        if (deployment.isServer) await servers.start(deployment.id); // before visitors are sent to it
+    } catch (err) {
+        console.error(`Start ${deployment.id} error:`, err);
+        return res.status(502).json({ error: "This version didn't start, so the live one stays." });
+    }
+    await makeLive(deployment.project, deployment);
     return res.json({ status: 'success', data: { liveDeploymentId: deployment.id } });
 });
 
@@ -452,6 +492,13 @@ app.get('/deployments/:id', async (req, res) => {
         return res.status(404).json({ error: 'Deployment not found' });
     }
     return res.json({ status: 'success', data: { deployment } });
+});
+
+// What a deployed server printed, newest lines last.
+app.get('/deployments/:id/output', async (req, res) => {
+    const deployment = await prisma.deployment.findUnique({ where: { id: req.params.id } });
+    if (!deployment?.isServer) return res.status(404).json({ error: 'This version is not a server' });
+    return res.json({ status: 'success', data: { text: await servers.readLog(deployment.id) } });
 });
 
 const FILE_VIEW_BYTES = 200_000;

@@ -160,6 +160,37 @@ test('build variables reach the build, and nothing else does', async () => {
     assert.deepEqual((await api(url)).env, { VITE_TITLE: 'from env = "ok"' });
 });
 
+test('a Node server runs, with its variables, and a broken one never replaces it', async () => {
+    const app = (await api('/project', { name: 'e2e server', gitURL: `http://host.docker.internal:${gitServer.address().port}/repo.git` })).project;
+    await api(`/projects/${app.id}/env`, { env: { GREETING: 'hi' } });
+    const deployServer = async (version, listen = 'process.env.PORT') => {
+        commit(version, {
+            'package.json': JSON.stringify({ name: 'e2e', scripts: { start: 'node server.js' } }),
+            'server.js': `require('http').createServer((req, res) => res.end(JSON.stringify(
+                ['${version}', req.method, req.url, req.headers.host, process.env.GREETING, process.env.S3_SECRET_KEY]))).listen(${listen})`,
+        });
+        return finished((await api('/deploy', { projectId: app.id })).deploymentid);
+    };
+    const answer = async () => JSON.parse((await visit(app.subDomain, '/api/x?y=1')).body);
+    const expected = (version) => [version, 'GET', '/api/x?y=1', `${app.subDomain}.localhost:8001`, 'hi', null];
+
+    const one = await deployServer('one');
+    assert.equal(one.status, 'READY', JSON.stringify(one.logs));
+    assert.deepEqual(await answer(), expected('one'));
+
+    const two = await deployServer('two');
+    assert.deepEqual(await answer(), expected('two'));
+
+    const crash = await deployServer('crash', '(() => { throw new Error("no database"); })()');
+    assert.equal(crash.status, 'FAIL');
+    assert.match(JSON.stringify(crash.logs), /no database/); // the reason is in the build log
+    assert.deepEqual(await answer(), expected('two'));
+
+    assert.equal((await api(`/deployments/${one.id}/live`, {})).status, 200);
+    assert.deepEqual(await answer(), expected('one'));
+    assert.equal(two.isServer, true);
+});
+
 test('a push to the default branch deploys', async (t) => {
     const secret = process.env.GITHUB_WEBHOOK_SECRET;
     if (!secret) return t.skip('Set GITHUB_WEBHOOK_SECRET to the same value as the API');

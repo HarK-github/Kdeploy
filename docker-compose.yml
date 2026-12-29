@@ -20,6 +20,7 @@ services:
       - SITE_DOMAIN=${SITE_DOMAIN:-localhost}
       - BUILDER_IMAGE=harshkkk/kdeploy-builder:latest
       - BUILD_NETWORK=${COMPOSE_PROJECT_NAME}_builds
+      - APPS_NETWORK=${COMPOSE_PROJECT_NAME}_apps
       - S3_ENDPOINT=http://minio:9000
       - BUILD_S3_ENDPOINT=http://minio:9000
       - BUILD_REDIS_URL=redis://redis-server:6379
@@ -42,6 +43,9 @@ services:
     build:
       context: ./proxy
     restart: unless-stopped
+    networks:
+      - default
+      - apps
     ports:
       - "8001:8001"
     environment:
@@ -116,8 +120,10 @@ services:
       retries: 10
 
 # Builds run here: they can reach Redis and MinIO, but not Postgres.
+# Deployed servers run in apps: only the proxy is there with them.
 networks:
   builds:
+  apps:
 
 volumes:
   minio_data:
