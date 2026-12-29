@@ -364,3 +364,11 @@ Branch `versioned-deploys`. Read each commit with `git show <hash>`. To run the 
 - **Look at:** the button inside each table row. A click on a `<tr>` can't be done from the keyboard, but a button can, and its click also reaches the row.
 - **Bug found by looking:** the version details landed under the table instead of beside it. Two CSS rules were equally specific, so the later one won.
 - **Interview question:** why does the API return at most 200 KB of a file? (A bundle can be many megabytes. Reading it all costs memory on the server and freezes the page that draws it.)
+
+### 18. `54013ae` and `f8894fd` A memory limit that works
+- **The bug:** `maxPages` looked like a 64 MB limit, but a function could fill 300 MB. It only covers Extism's own memory, not the function's.
+- **Why the test missed it:** `oom` expected a 502, and the time limit gives a 502 too. Test the reason, not only the result. `hog` finishes before the time limit, so only the memory limit can stop it.
+- **Look at:** `readNumber` and `limitMemory` in `functions/script.js`. A `.wasm` file is a list of sections: an id, a size, then the content. Section 5 holds the memory, and we add a maximum to it.
+- **Why `section.length` and not the old size:** the maximum adds 2 bytes. With the old size, the reader would look for the next section 2 bytes too early, and the file would be invalid.
+- **Bug found in the real container:** all tests passed on Node 26, but the container ran Node 22, which crashed completely (exit code 139) when a function hit the limit. Run a check in the same place your users' code runs.
+- **Interview question:** why does the log say `error` and not `memory`? (Go ends with the WebAssembly error `unreachable` for any crash, so we can't tell for sure.)
