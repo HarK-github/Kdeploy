@@ -46,8 +46,11 @@ app.use(async (req, res) => {
     }
     if (appTarget(folder)) return appsProxy.web(req, res, { target: appTarget(folder) });
     if (req.path.startsWith('/api/')) {
-        // The functions service reads the folder from the Host, so it needs no Redis of its own.
-        return functionsProxy.web(req, res, { target: keys.functionsurl, headers: { host: `${folder}.localhost` } });
+        // The functions service has no Redis of its own, so it gets the folder and the variables from here.
+        // The header is always set, so a visitor can't send their own.
+        const env = await client.get(`env:${folder}`).catch(() => null);
+        const headers = { host: `${folder}.localhost`, 'x-kdeploy-env': Buffer.from(env || '{}').toString('base64url') };
+        return functionsProxy.web(req, res, { target: keys.functionsurl, headers });
     }
     const [path, query] = req.url.split('?');
     if (path.endsWith('/')) req.url = `${path}index.html${query ? `?${query}` : ''}`;

@@ -108,7 +108,16 @@ async function makeLive(project, deployment) {
     if (old && old !== deployment.id) servers.stop(old).catch((err) => console.error(`Stop ${old} error:`, err));
 }
 
-// Redis keeps nothing on disk, so write every pointer again each time it connects.
+// Functions read the project's variables while they run, so every version gets the newest ones.
+async function publishEnv(projectId) {
+    const { env, Deployment } = await prisma.project.findUnique({
+        where: { id: projectId },
+        select: { env: true, Deployment: { where: { available: true, isServer: false }, select: { id: true } } },
+    });
+    for (const { id } of Deployment) await client.set(`env:${id}`, JSON.stringify(env));
+}
+
+// Redis keeps nothing on disk, so write everything again each time it connects.
 client.on('ready', async () => {
     try {
         const projects = await prisma.project.findMany({ where: { liveDeploymentId: { not: null } } });
@@ -116,6 +125,7 @@ client.on('ready', async () => {
         for (const project of projects) {
             const deployment = live.find(({ id }) => id === project.liveDeploymentId);
             if (deployment) await client.set(`live:${project.subDomain}`, livePointer(deployment));
+            await publishEnv(project.id);
         }
     } catch (err) {
         console.error('Restore live pointers error:', err);
@@ -124,6 +134,7 @@ client.on('ready', async () => {
 
 async function deleteFiles(deploymentId) {
     await servers.remove(deploymentId);
+    await client.del(`env:${deploymentId}`);
     const Prefix = `__outputs/${deploymentId}/`;
     for (;;) {
         // Lists and deletes up to 1000 files at a time, until none are left.
@@ -158,6 +169,7 @@ async function finishDeployment(deployment, status) {
         data: { status, finishedAt: new Date(), available: status === 'READY' },
     });
     if (status === 'READY') {
+        await publishEnv(deployment.projectId);
         // Two builds can overlap. A slow old one must not replace a newer version.
         const newer = await prisma.deployment.findFirst({
             where: { projectId: deployment.projectId, status: 'READY', createdAt: { gt: deployment.createdAt } },
@@ -421,7 +433,7 @@ app.get('/projects/:id/env', async (req, res) => {
     return res.json({ status: 'success', data: { env: project.env } });
 });
 
-// Replaces all variables. They're used from the next deploy on.
+// Replaces all variables. Functions use them at once, builds and servers from the next deploy on.
 // shortcut: stored as plain text, encrypt them before storing real secrets.
 app.post('/projects/:id/env', async (req, res) => {
     const schema = z.object({ env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(5000)) });
@@ -431,6 +443,7 @@ app.post('/projects/:id/env', async (req, res) => {
     }
     const { count } = await prisma.project.updateMany({ where: { id: req.params.id }, data: { env: parsed.data.env } });
     if (count === 0) return res.status(404).json({ error: 'Project not found' });
+    await publishEnv(req.params.id);
     return res.json({ status: 'success', data: { env: parsed.data.env } });
 });
 

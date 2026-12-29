@@ -3,7 +3,7 @@ FROM node:24-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY script.js keys.js ./
+COPY script.js safeFetch.js keys.js ./
 EXPOSE 8002
 USER node
 CMD ["node", "script.js"]

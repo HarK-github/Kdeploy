@@ -1,5 +1,6 @@
 const http = require('http');
 const { createPlugin } = require('@extism/extism');
+const { safeFetch } = require('./safeFetch.js');
 const keys = require('./keys.js');
 
 const PORT = process.env.PORT || 8002;
@@ -84,10 +85,20 @@ function classifyError(message) {
     return 'error';
 }
 
-async function runFunction(compiled, request) {
+async function runFunction(compiled, request, env) {
     const plugin = await createPlugin(
         { wasm: [{ module: compiled }] },
-        { useWasi: true, runInWorker: true, timeoutMs: 2000, memory: { maxPages: 1024 } } // 64 MB
+        {
+            useWasi: true,
+            runInWorker: true,
+            timeoutMs: 2000,
+            memory: { maxPages: 1024, maxHttpResponseBytes: 4 * MB },
+            config: env,
+            // Names from the owner's ALLOWED_HOSTS variable. Without it a function can't reach anything.
+            allowedHosts: (env.ALLOWED_HOSTS || '').split(',').map((host) => host.trim()).filter(Boolean),
+            allowHttpResponseHeaders: true,
+            fetch: safeFetch,
+        }
     );
     try {
         const out = await plugin.call('handle', JSON.stringify(request));
@@ -142,14 +153,16 @@ async function handle(req, res) {
         if (!compiled) return send(res, 404, 'function not found');
 
         const start = Date.now();
+        // The proxy adds the project's variables. They aren't part of the visitor's request.
+        const { 'x-kdeploy-env': env, ...headers } = req.headersDistinct;
         try {
             const reply = await runFunction(compiled, {
                 method: req.method,
                 path: url.pathname,
                 query: Object.fromEntries(url.searchParams),
-                headers: req.headersDistinct,
+                headers,
                 body: Buffer.concat(chunks).toString(),
-            });
+            }, JSON.parse(Buffer.from(env?.[0] || 'e30', 'base64url'))); // e30 is {}
             const body = String(reply.body ?? '');
             res.writeHead(reply.status, reply.headers); // throws on a bad header
             res.end(body);
@@ -164,7 +177,7 @@ async function handle(req, res) {
     }
 }
 
-http.createServer((req, res) => {
+http.createServer({ maxHeaderSize: 256 * 1024 }, (req, res) => { // room for the variables
     handle(req, res).catch((err) => {
         console.error(`${req.headers.host}${req.url} failed:`, err.message);
         send(res, 400, 'bad request');
