@@ -141,7 +141,7 @@ async function deleteOldVersions(projectId) {
 }
 
 async function finishDeployment(deployment, status) {
-    const { finishedAt } = await prisma.deployment.update({
+    const { finishedAt, available, commitSha } = await prisma.deployment.update({
         where: { id: deployment.id },
         data: { status, finishedAt: new Date(), available: status === 'READY' },
     });
@@ -158,6 +158,8 @@ async function finishDeployment(deployment, status) {
         status,
         startedAt: deployment.startedAt,
         finishedAt,
+        available,
+        commitSha,
         liveDeploymentId,
     });
 }
