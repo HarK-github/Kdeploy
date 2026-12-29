@@ -21,15 +21,26 @@ export const STATUS = {
 async function request(path, body) {
   let res;
   try {
-    res = await fetch(API_URL + path, body && {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+    res = await fetch(API_URL + path, {
+      credentials: 'include', // the sign-in cookie
+      ...(body && {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
     });
   } catch {
     throw new Error("Can't reach the API on port 9002. Check that it's running.");
   }
+  if (res.status === 401) {
+    location.assign(`${API_URL}/auth/github`);
+    throw new Error('Taking you to GitHub to sign in…');
+  }
   if (res.status === 404) throw new Error('Not found.');
+  if (res.status === 400 || res.status === 409) {
+    const { error } = await res.json();
+    if (typeof error === 'string') throw new Error(error);
+  }
   if (!res.ok) throw new Error(`The API returned an error (${res.status}). Check its logs.`);
   return (await res.json()).data;
 }
@@ -46,6 +57,23 @@ export const createProject = async (name, gitURL) =>
 // Returns the new deployment's ID.
 export const deploy = async (projectId) =>
   (await request('/deploy', { projectId })).deploymentid;
+
+// Moves the project's address to this version. Returns the live deployment's ID.
+export const makeLive = async (deploymentId) =>
+  (await request(`/deployments/${deploymentId}/live`, {})).liveDeploymentId;
+
+export const getEnv = async (projectId) => (await request(`/projects/${projectId}/env`)).env;
+export const saveEnv = (projectId, env) => request(`/projects/${projectId}/env`, { env });
+
+// null when sign-in is off.
+export const getLogin = async () => (await request('/me')).login;
+export const signOut = () => request('/logout', {});
+
+// Only one finished build is live, the others are kept for rollback.
+// Projects last deployed before versions existed have no liveDeploymentId.
+export function statusText({ id, status }, liveDeploymentId) {
+  return status === 'READY' && liveDeploymentId && id !== liveDeploymentId ? 'Built' : STATUS[status];
+}
 
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
@@ -91,7 +119,7 @@ export function openDeploymentTab(deploymentId, tab, router) {
 // onLog gets { line, step }, onStatus gets (status, payload), onFiles gets files[].
 export function watchBuild(subDomain, deploymentId, onLog, onStatus, onFiles) {
   const channel = `log:${subDomain}`;
-  const socket = io(API_URL);
+  const socket = io(API_URL, { withCredentials: true });
   let upToDate = false;
 
   // Statuses sent before we joined, or while disconnected, are missed, so ask once after every join.

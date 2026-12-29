@@ -2,12 +2,21 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import Wave from '@/components/Wave';
-import { APP_NAME } from '@/lib/config';
+import { getLogin, signOut } from '@/lib/api';
+import { APP_NAME, ONLINE } from '@/lib/config';
 
 export default function Nav() {
   const pathname = usePathname();
-  if (pathname === '/') return null;
+  const [login, setLogin] = useState(null);
+  const isLanding = pathname === '/';
+
+  useEffect(() => {
+    if (!ONLINE && !isLanding) getLogin().then(setLogin).catch(() => {});
+  }, [isLanding]);
+
+  if (isLanding) return null;
 
   return (
     <header className="sea sub-banner">
@@ -21,6 +30,11 @@ export default function Nav() {
           <Link href="/projects" aria-current={pathname === '/projects' ? 'page' : undefined}>
             Projects
           </Link>
+          {login && (
+            <button type="button" className="btn btn-soft btn-small" onClick={() => signOut().then(() => location.assign('/'))}>
+              Sign out {login}
+            </button>
+          )}
           <Link className="btn btn-light btn-small" href="/new">
             New project
           </Link>

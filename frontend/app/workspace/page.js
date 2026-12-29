@@ -17,7 +17,7 @@ import {
   openDeploymentTab,
   prepareDeploymentTab,
   siteUrl,
-  STATUS,
+  statusText,
   watchBuild,
 } from '@/lib/api';
 import { PARTS, STEP_PART } from '@/lib/architecture';
@@ -29,14 +29,14 @@ import { cleanLogLine } from '@/lib/logs';
 function withStatus(project) {
   const deployments = project.Deployment || [];
   const { id, status } = currentDeployment(deployments);
-  const latestReady = deployments.find((d) => d.status === 'READY');
+  const online = deployments.find((d) => d.id === project.liveDeploymentId) || deployments.find((d) => d.status === 'READY');
   return {
     ...project,
     status,
     deploymentId: id,
-    files: Array.isArray(latestReady?.files) ? latestReady.files : null,
+    files: Array.isArray(online?.files) ? online.files : null,
     // Separate from status: an older build stays online while a newer one runs or fails.
-    live: Boolean(latestReady),
+    live: Boolean(online),
   };
 }
 
@@ -198,7 +198,8 @@ export default function Workspace() {
         print(line);
         if (step >= 0) goToStep(step);
       },
-      (status) => {
+      (status, { liveDeploymentId } = {}) => {
+        if (liveDeploymentId) updateProject(target.id, { liveDeploymentId });
         if (status !== 'READY' && status !== 'FAIL') {
           updateProject(target.id, { status });
           if (status === 'INPROGRESS') setBuildStep((previous) => Math.max(previous, 0));
@@ -279,7 +280,9 @@ export default function Workspace() {
               </select>
 
               <span className={`status ${project.status}`} role="status">
-                {project.browser && project.live && project.status === 'READY' ? 'Built' : STATUS[project.status]}
+                {project.browser && project.live && project.status === 'READY'
+                  ? 'Built'
+                  : statusText({ id: project.deploymentId, status: project.status }, project.liveDeploymentId)}
               </span>
 
               {project.deploymentId && (

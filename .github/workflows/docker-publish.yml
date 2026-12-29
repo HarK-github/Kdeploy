@@ -28,7 +28,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          node --test lib/logs.test.mjs
+          node --test lib/logs.test.mjs lib/env.test.mjs
           npm run build
 
   docker:

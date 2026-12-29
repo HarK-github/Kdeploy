@@ -8,9 +8,10 @@ import {
   formatBytes,
   formatDuration,
   getDeployment,
+  makeLive,
   siteHost,
   siteUrl,
-  STATUS,
+  statusText,
   watchBuild,
 } from '@/lib/api';
 import { cleanLogLine, stageToStep } from '@/lib/logs';
@@ -30,6 +31,7 @@ export default function Deployment() {
   const project = deployment?.project;
   const status = deployment?.status;
   const subDomain = project?.subDomain;
+  const isLive = status === 'READY' && (!project.liveDeploymentId || project.liveDeploymentId === id);
   const isDone = status === 'READY' || status === 'FAIL';
 
   useEffect(() => {
@@ -72,8 +74,13 @@ export default function Deployment() {
         setLogs((previous) => [...previous, line]);
         if (step >= 0) setLiveStep((previous) => Math.max(previous, step));
       },
-      (nextStatus, payload = {}) => {
-        setDeployment((previous) => (previous ? { ...previous, status: nextStatus, ...payload } : previous));
+      (nextStatus, { liveDeploymentId, ...payload } = {}) => {
+        setDeployment((previous) => (previous ? {
+          ...previous,
+          status: nextStatus,
+          ...payload,
+          project: { ...previous.project, ...payload.project, ...(liveDeploymentId && { liveDeploymentId }) },
+        } : previous));
         if (nextStatus === 'INPROGRESS') setLiveStep((previous) => Math.max(previous, 0));
       },
       (files) => {
@@ -100,6 +107,19 @@ export default function Deployment() {
     }
   }
 
+  async function handleMakeLive() {
+    setBusy(true);
+    setError('');
+    try {
+      const liveDeploymentId = await makeLive(id);
+      setDeployment((previous) => ({ ...previous, project: { ...previous.project, liveDeploymentId } }));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!deployment) {
     return (
       <main className="sub-page">
@@ -119,7 +139,10 @@ export default function Deployment() {
         <div>
           <h1>{project.name}</h1>
           <div className="sub-meta">
-            <span className={`status ${status}`} role="status">{STATUS[status]}</span>
+            <span className={`status ${status === 'READY' && !isLive ? '' : status}`} role="status">
+              {statusText(deployment, project.liveDeploymentId)}
+            </span>
+            {deployment.commitSha && <code>{deployment.commitSha.slice(0, 7)}</code>}
             {duration && <span>Built in {duration}</span>}
             {files && files.length > 0 && <span>{files.length} files ({formatBytes(totalBytes)})</span>}
             <code>{siteHost(subDomain)}</code>
@@ -138,7 +161,17 @@ export default function Deployment() {
               {busy ? 'Starting…' : 'Deploy again'}
             </button>
           )}
-          {status === 'READY' && (
+          {deployment.available && (
+            <a href={siteUrl(id)} className="btn btn-small btn-soft" target="_blank" rel="noopener noreferrer">
+              Preview ↗
+            </a>
+          )}
+          {deployment.available && !isLive && (
+            <button type="button" className="btn btn-small btn-light" disabled={busy} onClick={handleMakeLive}>
+              Make live
+            </button>
+          )}
+          {isLive && (
             <a
               href={siteUrl(subDomain)}
               className="btn btn-small btn-light"

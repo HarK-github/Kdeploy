@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import ProjectDetails from '@/components/ProjectDetails';
 import SpeederLoader from '@/components/SpeederLoader';
 import {
   currentDeployment,
@@ -12,7 +13,7 @@ import {
   prepareDeploymentTab,
   siteHost,
   siteUrl,
-  STATUS,
+  statusText,
 } from '@/lib/api';
 import { ONLINE } from '@/lib/config';
 
@@ -69,7 +70,10 @@ export default function Projects() {
 
       <ul className="project-list">
         {projects?.map((project) => {
-          const { id, status } = currentDeployment(project.Deployment);
+          const latest = currentDeployment(project.Deployment);
+          const { id, status } = latest;
+          const text = statusText(latest, project.liveDeploymentId);
+          const statusClass = `status ${text === 'Built' ? '' : status}`;
           const isLive = project.Deployment.some((d) => d.status === 'READY');
 
           return (
@@ -85,12 +89,12 @@ export default function Projects() {
                   href={`/deployments/${id}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`status ${status}`}
+                  className={statusClass}
                 >
-                  {STATUS[status]} ↗
+                  {text} ↗
                 </Link>
               ) : (
-                <span className={`status ${status}`}>{STATUS[status]}</span>
+                <span className={statusClass}>{text}</span>
               )}
 
               <div className="page-actions">
@@ -124,6 +128,9 @@ export default function Projects() {
                   {deployingId === project.id ? 'Deploying…' : 'Deploy'}
                 </button>
               </div>
+              {!project.browser && (
+                <ProjectDetails project={project} onChange={() => getProjects().then(setProjects)} />
+              )}
             </li>
           );
         })}
