@@ -1,24 +1,21 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import BuildProgress from '@/components/BuildProgress';
-import SitePreview from '@/components/SitePreview';
 import ProjectForm from '@/components/ProjectForm';
-import ProjectStats from '@/components/ProjectStats';
+import SiteEditor from '@/components/SiteEditor';
 import Wave from '@/components/Wave';
-import Workspace3D from '@/components/Workspace3D';
 import {
   createProject,
   currentDeployment,
   deploy,
   getDeployment,
   getProjects,
+  makeLive,
   siteUrl,
-  statusText,
+  timeAgo,
   watchBuild,
 } from '@/lib/api';
-import { PARTS, STEP_PART } from '@/lib/architecture';
+import { STEP_PART } from '@/lib/architecture';
 import { buildInBrowser, downloadSite, inlineSite, stopBuild } from '@/lib/browserBuild';
 import { createBrowserProject, EXAMPLE_PROJECT, loadBrowserProjects } from '@/lib/browserProjects';
 import { ONLINE } from '@/lib/config';
@@ -40,9 +37,7 @@ function withStatus(project) {
 
 export default function Workspace() {
   const dialogRef = useRef(null);
-  const logRef = useRef(null);
   const followingRef = useRef(false); // the view follows a build until you pick a part yourself
-  const previewRef = useRef(null);
   const stopRef = useRef(null); // stops watching the running build
 
   const [projects, setProjects] = useState([EXAMPLE_PROJECT]);
@@ -54,7 +49,6 @@ export default function Workspace() {
   const [busy, setBusy] = useState(false);
 
   const project = projects.find((p) => p.id === projectId);
-  const part = PARTS.find((p) => p.id === selectedPart);
 
   useEffect(() => {
     let active = true;
@@ -79,14 +73,6 @@ export default function Workspace() {
       stopRef.current?.();
     };
   }, []);
-
-  useEffect(() => {
-    logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [logs]);
-
-  useEffect(() => {
-    if (project.preview) previewRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [project.preview]);
 
   function pickPart(id) {
     followingRef.current = false;
@@ -136,6 +122,17 @@ export default function Workspace() {
       .catch(() => {}); // the build itself is fine, a refresh shows it
   }
 
+  async function handleMakeLive(version) {
+    setBusy(true);
+    try {
+      updateProject(project.id, { liveDeploymentId: await makeLive(version.id), files: version.files });
+      print(`Visitors now see the version from ${timeAgo(version.createdAt)}.`);
+    } catch (err) {
+      print(`Error: ${err.message}`);
+    }
+    setBusy(false);
+  }
+
   async function runBrowserBuild(target) {
     const startedAt = Date.now();
     const remember = (status) => // no API keeps these, so the page does, for its numbers
@@ -178,7 +175,8 @@ export default function Workspace() {
       setBusy(false);
       return;
     }
-    updateProject(target.id, { deploymentId });
+    const started = { id: deploymentId, status: 'INPROGRESS', createdAt: new Date().toISOString() };
+    updateProject(target.id, { deploymentId, Deployment: [started, ...target.Deployment] });
 
     stopRef.current = watchBuild(
       target.subDomain,
@@ -220,8 +218,8 @@ export default function Workspace() {
     else runBuild(created);
   }
 
-  function handleProjectChange(event) {
-    const next = projects.find((p) => p.id === event.target.value);
+  function handleProjectChange(id) {
+    const next = projects.find((p) => p.id === id);
     setProjectId(next.id);
     setLogs(`Press Deploy to build ${next.name}.`);
     if (next.deploymentId) {
@@ -231,95 +229,21 @@ export default function Workspace() {
 
   return (
     <>
-      <main className="workspace">
-    <div className="space-bar">
-      <select
-        aria-label="Project"
-        value={projectId}
-        disabled={busy}
-        onChange={handleProjectChange}
-      >
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-
-      <span className={`status ${project.status}`} role="status">
-        {project.browser && project.live && project.status === 'READY'
-          ? 'Built'
-          : statusText({ id: project.deploymentId, status: project.status }, project.liveDeploymentId)}
-      </span>
-
-      {project.deploymentId && (
-        <Link
-          href={`/deployments/${project.deploymentId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn btn-small btn-soft"
-        >
-          Open deployment ↗
-        </Link>
-      )}
-
-      {project.built && (
-        <button type="button" className="btn btn-small btn-soft" onClick={() => downloadSite(project.built, project.name)}>
-          Download site
-        </button>
-      )}
-
-      {!project.browser && project.live && (
-        <a
-          href={siteUrl(project.subDomain)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn btn-small btn-soft"
-        >
-          Open site ↗
-        </a>
-      )}
-
-      <button
-        type="button"
-        className="btn btn-small btn-soft"
-        disabled={busy}
-        onClick={() => dialogRef.current.showModal()}
-      >
-        New project
-      </button>
-      <button
-        type="button"
-        className="btn btn-small btn-light"
-        disabled={busy}
-        onClick={handleDeploy}
-      >
-        {busy ? 'Deploying…' : 'Deploy'}
-      </button>
-    </div>
-
-        {busy && <BuildProgress activeStep={buildStep} status={project.status} />}
-
-        <Workspace3D selected={selectedPart} buildStep={buildStep} project={project} onSelect={pickPart} />
-        <ProjectStats project={project} busy={busy} />
-
-        <section className="detail">
-          <div aria-live="polite">
-            <h2>{part.name}</h2>
-            <p>{part.text(project)}</p>
-            <code>{part.code(project)}</code>
-          </div>
-          <div ref={previewRef}>
-            {project.preview && <SitePreview html={project.preview} name={project.name} />}
-          </div>
-          <pre className="log" ref={logRef} tabIndex={0} aria-label="Build output">
-            {logs}
-          </pre>
-          <p className="note">
-            {apiOnline ? 'Connected to API on :9002.' : 'Builds run in this browser tab. Nothing is published.'}
-          </p>
-        </section>
-      </main>
+      <SiteEditor
+        projects={projects}
+        project={project}
+        busy={busy}
+        buildStep={buildStep}
+        logs={logs}
+        note={apiOnline ? '' : 'Builds run in this tab. Nothing is published.'}
+        part={selectedPart}
+        onPart={pickPart}
+        onProject={handleProjectChange}
+        onNew={() => dialogRef.current.showModal()}
+        onDeploy={handleDeploy}
+        onDownload={() => downloadSite(project.built, project.name)}
+        onMakeLive={handleMakeLive}
+      />
 
       <dialog ref={dialogRef} aria-labelledby="workspace-dialog-title">
         <div className="sea">
