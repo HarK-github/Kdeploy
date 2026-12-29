@@ -98,6 +98,7 @@ async function runFunction(compiled, request) {
         } catch {
             throw failure('bad_json', 'output is not JSON');
         }
+        if (reply?.error) throw failure('exit_error', reply.error); // from a JavaScript function, see action/compile.js
         if (!Number.isInteger(reply?.status) || reply.status < 100 || reply.status > 599) {
             throw failure('bad_status', `status is ${reply?.status}`);
         }
