@@ -8,13 +8,13 @@ const FACTS = [
   { title: 'Watch it happen', text: 'Every line of the build appears as it is printed. If something breaks, the error is at the top, not buried in the log.' },
   { title: 'A failed build changes nothing', text: 'New files go in their own folder. Visitors only move to them after the whole build has worked.' },
   { title: 'Push to deploy', text: 'Connect a GitHub webhook and every push to your main branch goes live by itself.' },
-  { title: 'Add a small backend', text: 'Put a .wasm function in your site and it answers at /api/, with strict time and memory limits.' },
+  { title: 'Run your backend too', text: 'An Express app gets its own container. Visitors only move to a new version once it answers.' },
 ];
 
 const FAQS = [
   {
     q: 'Which projects can I deploy?',
-    a: 'Public repositories with an npm build script that writes a static site to a dist folder. A standard Vite app works as it is.',
+    a: 'Public repositories with an npm build script that writes a static site to a dist folder, such as a standard Vite app, or a Node server that runs with npm start, such as an Express app.',
   },
   {
     q: 'What happens when I deploy again?',
@@ -22,7 +22,7 @@ const FAQS = [
   },
   {
     q: 'Where does my code run?',
-    a: 'On your own machine. Each build gets a fresh Docker container that is removed as soon as the build ends.',
+    a: 'On your own machine. Each build gets a fresh Docker container that is removed as soon as the build ends. A Node server keeps running in a container of its own.',
   },
   {
     q: 'What if two people deploy at once?',
