@@ -2,6 +2,7 @@
   "name": "proxy",
   "dependencies": {
     "express": "^5.3.0",
-    "http-proxy": "^1.18.1"
+    "http-proxy": "^1.18.1",
+    "redis": "^6.4.0"
   }
 }
