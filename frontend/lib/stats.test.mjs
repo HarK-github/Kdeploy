@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { projectStats } from './stats.js';
+import { fileKinds, projectStats } from './stats.js';
 
 const at = (second) => new Date(second * 1000).toISOString();
 
@@ -19,4 +19,15 @@ test('projectStats counts finished builds only', () => {
 
 test('projectStats works before the first build', () => {
   assert.deepEqual(projectStats([], null), { builds: [], worked: 0, versions: 0, fileCount: 0, bytes: 0 });
+});
+
+test('fileKinds groups files by type, biggest first', () => {
+  const kinds = fileKinds([
+    { path: 'index.html', size: 10 },
+    { path: 'assets/a.js', size: 300 },
+    { path: 'assets/b.JS', size: 100 },
+    { path: 'logo.svg', size: 50 },
+  ]);
+  assert.deepEqual(kinds.map(({ name, count, bytes }) => [name, count, bytes]), [['Scripts', 2, 400], ['Images', 1, 50], ['Pages and other files', 1, 10]]);
+  assert.deepEqual(fileKinds(null), []);
 });
