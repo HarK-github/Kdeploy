@@ -1,0 +1,11 @@
+name: Kdeploy functions
+description: Compiles api/*.js into dist/api/*.wasm
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/kdeploy"
+        bash "$GITHUB_ACTION_PATH/install.sh" "$RUNNER_TEMP/kdeploy"
+        npm ci --omit=dev --prefix "$GITHUB_ACTION_PATH"
+        PATH="$RUNNER_TEMP/kdeploy:$PATH" node "$GITHUB_ACTION_PATH/compile.js"

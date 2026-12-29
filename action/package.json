@@ -1,0 +1,14 @@
+{
+  "name": "action",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "esbuild": "0.28.2"
+  },
+  "devDependencies": {
+    "@extism/extism": "2.0.0-rc13"
+  }
+}
