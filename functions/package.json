@@ -1,0 +1,12 @@
+{
+  "name": "functions",
+  "version": "1.0.0",
+  "main": "script.js",
+  "scripts": {
+    "start": "node script.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@extism/extism": "^2.0.0-rc13"
+  }
+}

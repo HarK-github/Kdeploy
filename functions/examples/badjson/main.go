@@ -1,8 +1,12 @@
-// Exits normally but prints text that isn't JSON, breaking the contract.
+// Returns normally with text that isn't JSON, breaking the contract.
 package main
 
-import "fmt"
+import "github.com/extism/go-pdk"
 
-func main() {
-	fmt.Print("this is not json")
+//go:wasmexport handle
+func handle() int32 {
+	pdk.OutputString("this is not json")
+	return 0
 }
+
+func main() {}

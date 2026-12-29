@@ -2,8 +2,8 @@ package main
 
 import (
 	"encoding/json"
-	"io"
-	"os"
+
+	"github.com/extism/go-pdk"
 )
 
 type Request struct {
@@ -20,18 +20,14 @@ type Response struct {
 	Body    string              `json:"body"`
 }
 
-func main() {
-	input, err := io.ReadAll(os.Stdin) // functions can return two values
-	if err != nil {                    // Go has no exceptions: you check errors yourself
-		os.Exit(1) // a non-zero exit tells the runner "this failed"
+//go:wasmexport handle
+func handle() int32 {
+	var req Request
+	if err := pdk.InputJSON(&req); err != nil {
+		return 1
 	}
 
-	var req Request                                     // an empty Request, ready to be filled
-	if err := json.Unmarshal(input, &req); err != nil { // &req: "write into req itself"
-		os.Exit(1)
-	}
-
-	name := req.Query["name"] // := declares a variable and works out its type
+	name := req.Query["name"]
 	if name == "" {
 		name = "world"
 	}
@@ -41,6 +37,9 @@ func main() {
 		Headers: map[string][]string{"content-type": {"text/plain"}},
 		Body:    "Hello, " + name,
 	}
-	output, _ := json.Marshal(res) // _ throws away a value we don't need
-	os.Stdout.Write(output)
+	output, _ := json.Marshal(res)
+	pdk.Output(output)
+	return 0
 }
+
+func main() {}

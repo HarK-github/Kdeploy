@@ -1,12 +1,12 @@
-// Fails with exit code 1 and an error message, like a crashing handler.
+// Fails with non-zero return and an error message, like a crashing handler.
 package main
 
-import (
-	"fmt"
-	"os"
-)
+import "github.com/extism/go-pdk"
 
-func main() {
-	fmt.Fprintln(os.Stderr, "something went wrong")
-	os.Exit(1)
+//go:wasmexport handle
+func handle() int32 {
+	pdk.SetErrorString("something went wrong")
+	return 1
 }
+
+func main() {}

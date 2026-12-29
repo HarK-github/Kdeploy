@@ -1,3 +1,5 @@
-outputs/
+node_modules
+examples
+outputs
 *.wasm
-examples/
+*.test.js
