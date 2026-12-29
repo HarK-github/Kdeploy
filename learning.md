@@ -356,3 +356,11 @@ Branch `versioned-deploys`. Read each commit with `git show <hash>`. To run the 
 - **Bug found by the test:** Deploy could slide under the fixed header, where a click lands on the header instead. `position: sticky` keeps the bar in view.
 - **Bug found by looking:** a red glow on a blue box looks purple. Change the color itself, not only the light it gives off.
 - **Interview question:** the page is smooth at 60 fps. Why can it still be too heavy? (It keeps the graphics card busy, which costs battery and heat, and takes power from everything else.)
+
+### 17. `a595362` to `96612c7` The workspace is an editor
+- **Idea:** show the owner their own site: its files, versions and build log. The earlier page explained how Kdeploy works, which they didn't ask about.
+- **Look at:** `/deployments/:id/file` in `api/index.js`. It looks the path up in the saved file list instead of cleaning it, so `../../secret` is simply not in the list and gets a 404.
+- **Look at:** `dynamic(() => import(...))` in `SiteEditor.js`. The heavy 3D world is only downloaded when its tab is opened.
+- **Look at:** the button inside each table row. A click on a `<tr>` can't be done from the keyboard, but a button can, and its click also reaches the row.
+- **Bug found by looking:** the version details landed under the table instead of beside it. Two CSS rules were equally specific, so the later one won.
+- **Interview question:** why does the API return at most 200 KB of a file? (A bundle can be many megabytes. Reading it all costs memory on the server and freezes the page that draws it.)
