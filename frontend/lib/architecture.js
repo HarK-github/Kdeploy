@@ -2,6 +2,9 @@ import { formatBytes, siteHost } from './api';
 
 export const repoSlug = (gitURL) => gitURL.replace(/^https?:\/\/[^/]+\/|\.git$/g, '');
 
+// https://github.com/you/my-site -> my-site
+export const repoName = (gitURL) => repoSlug(gitURL.trim().replace(/\/+$/, '')).split('/')[1] || '';
+
 // The parts of one deployment. Text and code are filled in from the selected project.
 export const PARTS = [
   {
