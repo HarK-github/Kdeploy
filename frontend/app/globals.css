@@ -553,6 +553,33 @@ dialog::backdrop { background: rgba(4, 6, 12, .72); }
 }
 a.status:hover { text-decoration: underline; text-underline-offset: 3px; }
 
+.project-details { grid-column: 1 / -1; min-width: 0; color: var(--muted); }
+.project-details summary { cursor: pointer; }
+.project-details h3 { margin-top: 16px; color: var(--text); font-size: 13px; }
+.project-details li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 90px 170px;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.project-details li a:not(.btn) { color: var(--text); }
+.project-details code { color: var(--sky); font: 400 11px/16px var(--mono); }
+.project-details textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel-deep);
+  color: var(--text);
+  font: 400 13px/20px var(--mono);
+  resize: vertical;
+}
+.project-details form .btn { margin-top: 12px; }
+
 /* Deployment detail page */
 .build-page {
   display: flex;
@@ -797,6 +824,7 @@ a.status:hover { text-decoration: underline; text-underline-offset: 3px; }
   .landing-hero h1 { font-size: 32px; line-height: 36px; }
   .scroll-cue { display: none; }
   .project-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .project-details li { grid-template-columns: 1fr auto; padding: 8px 0; }
   .launch-form input { font-size: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
