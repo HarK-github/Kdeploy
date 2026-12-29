@@ -26,7 +26,7 @@ and open the site on its own subdomain.
 <a href="#build-notes">Build notes</a>
 </p>
 
-<img src="docs/images/workspace.png" alt="The 3D workspace, showing a project's repository, build, files, domain and live site" width="100%">
+<img src="docs/images/workspace.png" alt="The workspace, showing the five parts of a deployment and the numbers of a project" width="100%">
 
 </div>
 
@@ -39,7 +39,7 @@ and open the site on its own subdomain.
 - **Build queue:** 2 builds run at once and the rest wait, also through a restart.
 - **Functions:** `.wasm` files in `dist/api/` answer requests to `/api/<name>`.
 - **Deploy on push, build variables and GitHub sign-in:** see [Put it on a server](#put-it-on-a-server).
-- **3D workspace:** see a project's repository, build, files, domain and site, and follow a build through them.
+- **Workspace:** see build times, site size and versions at a glance, and follow a build from repository to live site.
 
 ## Architecture
 
@@ -49,7 +49,7 @@ and open the site on its own subdomain.
 
 | Folder | Role | Port |
 | --- | --- | --- |
-| [`frontend/`](frontend) | Next.js app: projects, live logs and the 3D workspace | 3000 |
+| [`frontend/`](frontend) | Next.js app: projects, live logs and the workspace | 3000 |
 | [`api/`](api) | Saves projects and deployments, starts builds, sends logs to the browser | 9002 |
 | [`builder/`](builder) | The image each build runs in: clone, install, build, upload | none |
 | [`proxy/`](proxy) | Finds the live version of a subdomain and serves its files | 8001 |
