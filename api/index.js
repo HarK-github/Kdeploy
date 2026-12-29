@@ -33,10 +33,10 @@ let building = 0;
 let saving = Promise.resolve();
 
 async function saveLog(message) {
-    const { deploymentId, log, stage, files } = JSON.parse(message);
+    const { deploymentId, log, stage, files, commit } = JSON.parse(message);
     await prisma.deployment.update({
         where: { id: deploymentId },
-        data: { files, logs: { create: { log, stage } } },
+        data: { files, commitSha: commit, logs: { create: { log, stage } } },
     });
 }
 
@@ -57,16 +57,41 @@ const containerName = (deploymentId) => `kdeploy-build-${deploymentId}`;
 const publishLog = (deployment, log) =>
     client.publish(`log:${deployment.project.subDomain}`, JSON.stringify({ log, deploymentId: deployment.id }));
 
+// Postgres is the source of truth, Redis is the fast copy the proxy reads on every visit.
+async function makeLive(project, deploymentId) {
+    await prisma.project.update({ where: { id: project.id }, data: { liveDeploymentId: deploymentId } });
+    await client.set(`live:${project.subDomain}`, deploymentId);
+}
+
+// Redis keeps nothing on disk, so write every pointer again each time it connects.
+client.on('ready', async () => {
+    try {
+        const projects = await prisma.project.findMany({ where: { liveDeploymentId: { not: null } } });
+        for (const project of projects) await client.set(`live:${project.subDomain}`, project.liveDeploymentId);
+    } catch (err) {
+        console.error('Restore live pointers error:', err);
+    }
+});
+
 async function finishDeployment(deployment, status) {
     const { finishedAt } = await prisma.deployment.update({
         where: { id: deployment.id },
-        data: { status, finishedAt: new Date() },
+        data: { status, finishedAt: new Date(), available: status === 'READY' },
     });
+    if (status === 'READY') {
+        // Two builds can overlap. A slow old one must not replace a newer version.
+        const newer = await prisma.deployment.findFirst({
+            where: { projectId: deployment.projectId, status: 'READY', createdAt: { gt: deployment.createdAt } },
+        });
+        if (!newer) await makeLive(deployment.project, deployment.id);
+    }
+    const { liveDeploymentId } = await prisma.project.findUnique({ where: { id: deployment.projectId } });
     io.to(`log:${deployment.project.subDomain}`).emit('status', {
         deploymentId: deployment.id,
         status,
         startedAt: deployment.startedAt,
         finishedAt,
+        liveDeploymentId,
     });
 }
 
