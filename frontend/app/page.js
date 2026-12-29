@@ -1,29 +1,45 @@
 import Link from 'next/link';
+import HeroMatrix from '@/components/HeroMatrix';
+import RollbackDemo from '@/components/RollbackDemo';
 import Wave from '@/components/Wave';
-import BuildProgress from '@/components/BuildProgress';
+import { APP_NAME, ONLINE } from '@/lib/config';
+
+const FACTS = [
+  { title: 'Watch it happen', text: 'Every line of the build appears as it is printed. If something breaks, the error is at the top, not buried in the log.' },
+  { title: 'A failed build changes nothing', text: 'New files go in their own folder. Visitors only move to them after the whole build has worked.' },
+  { title: 'Push to deploy', text: 'Connect a GitHub webhook and every push to your main branch goes live by itself.' },
+  { title: 'Add a small backend', text: 'Put a .wasm function in your site and it answers at /api/, with strict time and memory limits.' },
+];
 
 const FAQS = [
   {
-    q: 'How does Kdeploy isolate each build?',
-    a: 'Every deploy launches a fresh container with its own repository URL, project ID and deployment ID. It is removed as soon as the build ends.',
-  },
-  {
-    q: 'How do real-time logs reach the browser?',
-    a: 'Inside the container, build output is published to a Redis channel for the project. The API server listens to those channels and forwards every chunk over Socket.IO on port 9002.',
-  },
-  {
-    q: 'What happens when a subdomain receives traffic?',
-    a: 'The reverse proxy on port 8001 reads the hostname, takes the subdomain, and streams the matching static files from S3 storage. No container has to start.',
-  },
-  {
     q: 'Which projects can I deploy?',
-    a: 'Public repositories with an npm build script that outputs static files to a dist folder, such as a Vite app.',
+    a: 'Public repositories with an npm build script that writes a static site to a dist folder. A standard Vite app works as it is.',
   },
   {
     q: 'What happens when I deploy again?',
-    a: "The new build runs in its own container and replaces the project's files once it succeeds. The URL stays the same.",
+    a: 'The new version is built next to the old one and takes over when it is ready. The address stays the same, and the last 5 versions are kept so you can go back.',
+  },
+  {
+    q: 'Where does my code run?',
+    a: 'On your own machine. Each build gets a fresh Docker container that is removed as soon as the build ends.',
+  },
+  {
+    q: 'What if two people deploy at once?',
+    a: 'Two builds run side by side and the rest wait in line, oldest first. The line survives a restart.',
   },
 ];
+
+// Opens /new with the address filled in, so it works before any JavaScript has loaded.
+function RepoForm({ id }) {
+  return (
+    <form action="/new" className="repo-form">
+      <label htmlFor={id}>Git repository address</label>
+      <input id={id} name="repo" type="url" required placeholder="https://github.com/you/my-site" autoComplete="off" spellCheck={false} />
+      <button className="btn btn-light">Deploy</button>
+    </form>
+  );
+}
 
 export default function Home() {
   return (
@@ -31,83 +47,52 @@ export default function Home() {
       <div className="sea landing-hero">
         <Wave />
         <nav className="nav" aria-label="Main">
-          <Link className="brand" href="/">Kdeploy</Link>
+          <Link className="brand" href="/">{APP_NAME}</Link>
           <div>
-            <Link href="/workspace">Workspace</Link>
             <Link href="/projects">Projects</Link>
-            <a href="#faq">FAQ</a>
+            <Link href="/workspace">Workspace</Link>
             <Link className="btn btn-light btn-small" href="/new">New project</Link>
           </div>
         </nav>
-        <div className="copy">
-          <h1>Deploy once.<br />Containers ignite and route.</h1>
-          <p className="lede">
-            Connect a Git repository, spin up an isolated Docker build container, and stream every line of output live to an instant subdomain.
-          </p>
-          <div className="actions">
-            <Link className="btn btn-dark" href="/new">Deploy a project</Link>
-            <Link className="btn btn-light" href="/workspace">
-              Open workspace
-            </Link>
+        <div className="hero-body">
+          <div>
+            <h1>Paste a repo. Get a live site.</h1>
+            <p className="lede">
+              {ONLINE
+                ? 'Try it here: your site is built in this browser tab. Run Kdeploy on your own machine for web addresses, versions and rollback.'
+                : 'Your project is built in its own container, on your own machine, and opens at its own address.'}
+            </p>
+            <RepoForm id="hero-repo" />
           </div>
-          <p className="links">
-            <a href="#services">See the architecture</a> &middot; <a href="#faq">Read the FAQ</a>
-          </p>
+          <HeroMatrix />
         </div>
       </div>
 
       <main>
-        <section className="band">
-          <h2>Atomic provisioning</h2>
-          <ul className="columns">
-            <li>
-              <h3>Isolated runner</h3>
-              <p>Fresh container per deploy</p>
-            </li>
-            <li>
-              <h3>Zero bleed disk</h3>
-              <p>Auto-removed after the build</p>
-            </li>
-            <li>
-              <h3>Instant proxy</h3>
-              <p>Subdomain served on port 8001</p>
-            </li>
-          </ul>
-        </section>
-
-        <section className="band">
-          <h2>Cold repository to live site in five steps.</h2>
-          <BuildProgress activeStep={2} status="INPROGRESS" />
-          <div className="actions">
-            <Link className="btn btn-soft" href="/workspace">
-              Explore 3D pipeline workspace &rarr;
-            </Link>
+        <section className="paper">
+          <div className="wide split">
+            <div>
+              <h2>Changed your mind? Go back in one click.</h2>
+              <p>Every version stays ready. Going back switches the address to it, with nothing to rebuild. Try it here.</p>
+            </div>
+            <RollbackDemo />
           </div>
         </section>
 
-        <section className="band" id="services">
-          <h2>Three decoupled services from source to live site.</h2>
-          <ul className="columns">
-            <li>
-              <h3>Git import</h3>
-              <p>Add any public HTTPS repository URL and get a unique subdomain on creation.</p>
-              <code>POST /project</code>
-            </li>
-            <li>
-              <h3>Docker containers</h3>
-              <p>Each deploy starts an isolated container that clones, installs, builds and uploads the output to S3 storage.</p>
-              <code>POST /deploy</code>
-            </li>
-            <li>
-              <h3>Live socket logs</h3>
-              <p>Container output streams over Redis and Socket.IO, straight to your browser.</p>
-              <code>Socket.IO :9002</code>
-            </li>
+        <section className="wide facts">
+          <h2>Know what your deploy is doing</h2>
+          <ul>
+            {FACTS.map(({ title, text }) => (
+              <li key={title}>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </li>
+            ))}
           </ul>
         </section>
 
-        <section className="band" id="faq">
-          <h2>Runtime mechanics.</h2>
+        <section className="wide split" id="faq">
+          <h2>Good to know</h2>
           <div className="faq">
             {FAQS.map(({ q, a }, index) => (
               <details key={q} open={index === 0}>
@@ -122,20 +107,12 @@ export default function Home() {
       <div className="sea closing">
         <Wave flip />
         <div className="copy">
-          <h2>Ship from a Git URL without provisioning a single server.</h2>
-          <p className="lede">
-            Create a project, trigger an isolated container, and inspect live output in seconds.
-          </p>
-          <div className="actions">
-            <Link className="btn btn-dark" href="/new">Start new project</Link>
-            <Link className="btn btn-light" href="/projects">
-              View projects
-            </Link>
-          </div>
+          <h2>What will you put online?</h2>
+          <RepoForm id="closing-repo" />
         </div>
         <footer>
-          <p>Kdeploy, ephemeral container hosting</p>
-          <p>Docker, S3 storage, Socket.IO</p>
+          <p>{APP_NAME}</p>
+          <p><Link href="/workspace">See a deploy in 3D</Link></p>
         </footer>
       </div>
     </>
