@@ -2,6 +2,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import Icon from '@/components/Icon';
+import Wave from '@/components/Wave';
 import { formatBytes, formatDuration, getFile, getOutput, hasPreview, siteHost, siteUrl, statusText, timeAgo } from '@/lib/api';
 import { PIPELINE_STEPS, repoSlug } from '@/lib/architecture';
 import { toTree } from '@/lib/browserBuild';
@@ -233,20 +234,51 @@ export default function SiteEditor({ projects, project, busy, buildStep, logs, n
 
   return (
     <main className={folded ? 'ed folded' : 'ed'}>
-      <header className="ed-top">
+      <header className="ed-top sea">
+        <Wave />
         <Link className="brand" href="/">{APP_NAME}</Link>
-        <select aria-label="Project" value={project.id} disabled={busy} onChange={(event) => onProject(event.target.value)}>
+        <select id="project-select" name="project" aria-label="Project" value={project.id} disabled={busy} onChange={(event) => onProject(event.target.value)}>
           {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <Link href="/projects">All projects</Link>
-        <button type="button" className="ed-button" disabled={busy} onClick={onNew}>New project</button>
+        <button type="button" className="ed-button ed-new" disabled={busy} onClick={onNew}>New project</button>
       </header>
 
       <aside className="ed-side" aria-label="Explorer">
-        <h2>{isLive ? 'Files' : `Files from ${timeAgo(picked.createdAt)}`}</h2>
-        {!isLive && <button type="button" className="row" onClick={() => setPickedId(null)}>Back to the live files</button>}
-        {files.length === 0 && <p>{live?.isServer ? 'This project is a server, so it has no published files.' : 'Your published files show up here.'}</p>}
-        <Tree folder={toTree(files.map((f) => ({ path: f.path, contents: f })))} openPath={tab === 'file' ? file : ''} onOpen={(path) => { setFile(path); setTab('file'); }} />
+        <details className="ed-section" open>
+          <summary><h2>{isLive ? 'Files' : `Files from ${timeAgo(picked.createdAt)}`}</h2></summary>
+          {!isLive && <button type="button" className="row" onClick={() => setPickedId(null)}>Back to the live files</button>}
+          {files.length === 0 && <p>{live?.isServer ? 'This project is a server, so it has no published files.' : 'Your published files show up here.'}</p>}
+          <Tree folder={toTree(files.map((f) => ({ path: f.path, contents: f })))} openPath={tab === 'file' ? file : ''} onOpen={(path) => { setFile(path); setTab('file'); }} />
+        </details>
+
+        <details className="ed-section ed-history" open>
+          <summary><h2>Deployments ({deployments.length})</h2></summary>
+          {deployments.length === 0 ? (
+            <p>No deployments yet.</p>
+          ) : (
+            <ol className="ed-gitmap" aria-label="Deployment history">
+              {deployments.slice(0, 12).map((d) => {
+                const isCurrent = d.id === live?.id;
+                const label = isCurrent ? (project.browser ? 'Built' : 'Live') : statusText(d, project.liveDeploymentId);
+                return (
+                  <li key={d.id}>
+                    <button
+                      type="button"
+                      className={`row ed-commit ${d.status}`}
+                      aria-current={chosenId === d.id ? 'true' : undefined}
+                      onClick={() => { setChosenId(d.id); setTab('overview'); }}
+                    >
+                      <i className="ed-node" aria-hidden="true" />
+                      <span>{d.commitSha ? d.commitSha.slice(0, 7) : d.id.slice(0, 7)}</span>
+                      <small>{label} · {timeAgo(d.createdAt)}</small>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </details>
       </aside>
 
       <section className="ed-main">
@@ -327,7 +359,7 @@ export default function SiteEditor({ projects, project, busy, buildStep, logs, n
       </section>
 
       <footer className="ed-status">
-        <a href={project.gitURL} target="_blank" rel="noopener noreferrer"><Icon name="branch" /> {repoSlug(project.gitURL)} {live?.commitSha?.slice(0, 7)}</a>
+        <a href={project.gitURL} target="_blank" rel="noopener noreferrer"><Icon name="branch" /> <span>{repoSlug(project.gitURL)}</span> {live?.commitSha && <code>{live.commitSha.slice(0, 7)}</code>}</a>
         <span>{note}</span>
         <span>{files.length} files, {formatBytes(sizeOf(files))}</span>
         <span>{worked} of {builds.length} builds worked</span>
