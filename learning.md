@@ -372,3 +372,39 @@ Branch `versioned-deploys`. Read each commit with `git show <hash>`. To run the 
 - **Why `section.length` and not the old size:** the maximum adds 2 bytes. With the old size, the reader would look for the next section 2 bytes too early, and the file would be invalid.
 - **Bug found in the real container:** all tests passed on Node 26, but the container ran Node 22, which crashed completely (exit code 139) when a function hit the limit. Run a check in the same place your users' code runs.
 - **Interview question:** why does the log say `error` and not `memory`? (Go ends with the WebAssembly error `unreachable` for any crash, so we can't tell for sure.)
+
+### 19. `dbe30dd` and `e37ee1f` Express apps
+- **Idea:** a WebAssembly function starts for one request. A server keeps connections and memory, so it gets a container that keeps running.
+- **Look at:** `create` in `api/servers.js`. The API copies the built app from the build container into a new one. The build container knows the storage password, so it's never reused.
+- **Look at:** `WAIT`. It asks the container's own address and not `localhost`, because an app that listens only on 127.0.0.1 would answer there but not to the proxy.
+- **Order matters:** start the new version, wait for an answer, move the pointer, stop the old one. Any other order shows visitors an error.
+- **Bug found by the test:** the deploy said Ready about a second before visitors were moved to the new version.
+- **Weak spot:** files a server saves are lost with every deploy, because a new version is a new container.
+- **Interview question:** why does the restart policy come only after the first answer? (Otherwise Docker would start a broken app again and again.)
+
+### 20. `3478662` `fetch` for functions, and SSRF
+- **SSRF (server-side request forgery):** tricking a server into opening an address the attacker can't reach alone. A function runs inside our network, so `fetch('http://minio:9000/...')` would read every site's files.
+- **How to use it:** the owner lists names in the `ALLOWED_HOSTS` variable, such as `api.github.com, *.supabase.co`. Without it, a function can't reach anything. Other variables are read with `Config.get('NAME')`.
+
+| Trick | What stops it, in `functions/safeFetch.js` |
+|---|---|
+| Asking for a site that isn't listed | the allow list |
+| `http://minio:9000` | only `https` on the normal port |
+| `https://127.0.0.1`, or the same address as `2130706433` | IP addresses are refused, and `new URL()` turns every spelling into the normal one |
+| A public name that points to a private address, such as `localtest.me` | `lookup` checks every address the name has |
+| Changing the name's address after the check (DNS rebinding) | Node connects to the address that was checked, not to the name again |
+| An allowed site that redirects to a private address | redirects aren't followed; the function gets the 3xx answer |
+| A visitor sending their own `x-kdeploy-env` header | the proxy always replaces it |
+
+- **Found on the way:** Extism has its own allow list, but it checks only the first address and then uses the normal `fetch`, which follows redirects. A library's security option is worth reading before trusting it.
+- **Interview question:** why isn't checking the name before the request enough? (The name is looked up again when connecting, and the answer can change in between. Check the address you really connect to.)
+
+**What is still weak. Say this openly:**
+- **Servers (Express apps) have none of this.** They have full internet access. With Docker Desktop they also reach Kdeploy's API, storage and Redis through `host.docker.internal` (tested). Without sign-in the API answers them, so only deploy servers you trust. On a Linux server the storage and Redis ports should be closed to them, because they only listen on 127.0.0.1 (not tested). The API port is open, so sign-in must be on.
+- **Builds have the same problem.** They share a network with storage and Redis.
+- **An allowed host can leak data.** The list says where a function may talk, not what it may say. `*` allows every public website.
+- **Your own public address isn't private,** so a function could call your server through it if you list its name.
+- **Variables are plain text** in Postgres and Redis, and a function gets all of its project's variables.
+- **IPv4 only.** A site that only has IPv6 can't be reached.
+- **WebAssembly on Node isn't a perfect wall.** Its docs say WASI isn't meant for untrusted code. The container around it is the second wall.
+- **How to fix the first two:** a firewall rule, or an outgoing proxy that all containers must use, applying the same checks as `safeFetch`.

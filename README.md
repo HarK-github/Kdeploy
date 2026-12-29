@@ -37,7 +37,8 @@ and open the site on its own subdomain.
 - **A subdomain per project:** each project gets a generated name, such as `my-slug.localhost:8001`.
 - **Versions and rollback:** every deploy keeps its own files and preview link. Going back only moves a pointer, so nothing is rebuilt.
 - **Build queue:** 2 builds run at once and the rest wait, also through a restart.
-- **Functions:** `.wasm` files in `dist/api/` answer requests to `/api/<name>`.
+- **Node servers:** an Express app gets its own container, and replaces the old version only once it answers.
+- **Functions:** `.wasm` files in `dist/api/` answer requests to `/api/<name>`, with limits on time, memory and network.
 - **Deploy on push, build variables and GitHub sign-in:** see [Put it on a server](#put-it-on-a-server).
 - **Workspace:** browse the published files, compare versions, go back to an older one, and follow a build in its log.
 
@@ -164,12 +165,14 @@ socket.on('status', (event) => console.log(event)); // { deploymentId, status, s
 
 - Everyone in `GITHUB_USERS` sees and controls every project.
 - The API controls Docker through its socket, and builds run whatever code the repository contains. A hostile build could reach storage and Redis.
-- Functions run on Node's WASI, which isn't a secure sandbox for untrusted code.
-- Build variables are stored as plain text.
+- Deployed Node servers have full network access. With Docker Desktop they can also reach Kdeploy's own API, storage and Redis.
+- Functions run on Node's WASI, which isn't a secure sandbox for untrusted code. They only reach the websites in `ALLOWED_HOSTS`, never private addresses.
+- Project variables are stored as plain text.
 
 It also has these limits for now:
 
-- Only public repositories that build to static files are supported.
+- Only public repositories are supported: sites that build to static files in `dist`, and Node servers that run with `npm start` and listen on `process.env.PORT`.
+- A server's container is replaced on every deploy, so files it saved are lost. Use a hosted database.
 - Traffic isn't encrypted (plain HTTP).
 
 ## Tests
