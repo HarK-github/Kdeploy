@@ -18,6 +18,7 @@ jobs:
       - name: Check backend syntax
         run: |
           node --check api/index.js
+          node --test api/github.test.js
           node --check builder/script.js
           node --check builder/keys.js
           node --check proxy/index.js

@@ -24,6 +24,7 @@ services:
       - BUILD_S3_ENDPOINT=http://minio:9000
       - BUILD_REDIS_URL=redis://redis-server:6379
       - S3_SECRET_KEY=${S3_SECRET_KEY:-minioadmin}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
 
   builder:
     image: harshkkk/kdeploy-builder:latest
