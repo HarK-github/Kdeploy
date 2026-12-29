@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const Docker = require('dockerode');
 const {generateSlug} = require('random-word-slugs');
 const redis = require("redis")
+const { S3Client, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const app = express()
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } }); 
@@ -13,6 +14,16 @@ const {PrismaClient} = require('@prisma/client');
 
 const prisma = new PrismaClient({});
 const docker = new Docker();
+const S3_BUCKET = process.env.S3_BUCKET || 'build-bucket';
+const s3 = new S3Client({
+    region: 'us-east-1', // MinIO ignores it, but the client needs one
+    endpoint: process.env.S3_ENDPOINT || 'http://localhost:9000',
+    forcePathStyle: true,
+    credentials: {
+        accessKeyId: process.env.S3_ACCESS_KEY || 'minioadmin',
+        secretAccessKey: process.env.S3_SECRET_KEY || 'minioadmin',
+    },
+});
 
 
 
@@ -26,6 +37,7 @@ subscriber.on('error', (err) => console.error('Subscriber Error:', err));
 const PORT = 9002
 const BUILDER_IMAGE = process.env.BUILDER_IMAGE || 'harshkkk/kdeploy-builder:latest';
 
+const KEEP_VERSIONS = 5;
 const MAX_BUILDS = 2;
 const BUILD_TIMEOUT_MS = 15 * 60 * 1000;
 let building = 0;
@@ -72,6 +84,35 @@ client.on('ready', async () => {
         console.error('Restore live pointers error:', err);
     }
 });
+
+async function deleteFiles(deploymentId) {
+    const Prefix = `__outputs/${deploymentId}/`;
+    for (;;) {
+        // Lists and deletes up to 1000 files at a time, until none are left.
+        const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, Prefix }));
+        if (Contents.length === 0) return;
+        const { Errors = [] } = await s3.send(new DeleteObjectsCommand({
+            Bucket: S3_BUCKET,
+            Delete: { Objects: Contents.map(({ Key }) => ({ Key })) },
+        }));
+        if (Errors.length > 0) throw new Error(`${Errors[0].Key}: ${Errors[0].Message}`);
+    }
+}
+
+// Keeps the newest versions, plus the live one however old it is.
+async function deleteOldVersions(projectId) {
+    const { liveDeploymentId } = await prisma.project.findUnique({ where: { id: projectId } });
+    const versions = await prisma.deployment.findMany({
+        where: { projectId, available: true },
+        orderBy: { createdAt: 'desc' },
+    });
+    for (const { id } of versions.slice(KEEP_VERSIONS)) {
+        if (id === liveDeploymentId) continue;
+        // First stop offering it for rollback, then delete.
+        await prisma.deployment.update({ where: { id }, data: { available: false } });
+        await deleteFiles(id);
+    }
+}
 
 async function finishDeployment(deployment, status) {
     const { finishedAt } = await prisma.deployment.update({
@@ -158,7 +199,7 @@ async function runBuild(deployment) {
                 `GIT_REPO_URL=${project.gitURL}`,
                 `PROJECT_ID=${project.subDomain}`,
                 `DEPLOYMENT_ID=${deployment.id}`,
-                `S3_BUCKET=${process.env.S3_BUCKET || 'build-bucket'}`,
+                `S3_BUCKET=${S3_BUCKET}`,
                 `S3_ENDPOINT=${process.env.BUILD_S3_ENDPOINT || 'http://host.docker.internal:9000'}`,
                 `S3_ACCESS_KEY=${process.env.S3_ACCESS_KEY || 'minioadmin'}`,
                 `S3_SECRET_KEY=${process.env.S3_SECRET_KEY || 'minioadmin'}`,
@@ -182,6 +223,8 @@ async function runBuild(deployment) {
         await container?.remove({ force: true }).catch(() => {});
     }
     await finishDeployment(deployment, ok ? 'READY' : 'FAIL');
+    if (ok) await deleteOldVersions(deployment.projectId);
+    else await deleteFiles(deployment.id); // whatever was uploaded before it failed
 }
 
 // After a restart nobody is waiting for the old build containers, so end them and say so.
@@ -194,6 +237,7 @@ async function failInterruptedBuilds() {
         await docker.getContainer(containerName(deployment.id)).remove({ force: true }).catch(() => {});
         await publishLog(deployment, 'Err: The API restarted during this build. Deploy again.');
         await finishDeployment(deployment, 'FAIL');
+        await deleteFiles(deployment.id);
     }
 }
 
