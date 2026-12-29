@@ -2,14 +2,13 @@ const express = require('express');
 const http = require('http');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
-const Docker = require('dockerode');
 const {generateSlug} = require('random-word-slugs');
-const redis = require("redis")
 const {
     sameText, validWebhook, pushedRepo, SESSION_MS, createSession, readSession, readCookie, fetchLogin,
 } = require('./github.js');
 const servers = require('./servers.js');
-const { S3Client, GetObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
+const { prisma, client, s3, S3_BUCKET, livePointer, makeLive, queueDeployment } = require('./store.js');
+const { GetObjectCommand } = require('@aws-sdk/client-s3');
 const app = express()
 const server = http.createServer(app);
 
@@ -36,76 +35,24 @@ const io = new Server(server, {
 });
 const cors = require('cors')
 const {z} = require('zod');
-const {PrismaClient} = require('@prisma/client');
-
-// env is left out of every answer unless a query asks for it, so it can't leak through /projects.
-const prisma = new PrismaClient({ omit: { project: { env: true } } });
-const docker = new Docker();
-const S3_BUCKET = process.env.S3_BUCKET || 'build-bucket';
-const s3 = new S3Client({
-    region: 'us-east-1', // MinIO ignores it, but the client needs one
-    endpoint: process.env.S3_ENDPOINT || 'http://localhost:9000',
-    forcePathStyle: true,
-    credentials: {
-        accessKeyId: process.env.S3_ACCESS_KEY || 'minioadmin',
-        secretAccessKey: process.env.S3_SECRET_KEY || 'minioadmin',
-    },
-});
 
 
-
-const client = redis.createClient({
-    url:process.env.REDIS_CLIENT || 'redis://localhost:6379'
-});
-client.on('error', (err) => console.error('Redis Client Error:', err));
 const subscriber = client.duplicate();
 subscriber.on('error', (err) => console.error('Subscriber Error:', err));
 
 const PORT = 9002
-const BUILDER_IMAGE = process.env.BUILDER_IMAGE || 'harshkkk/kdeploy-builder:latest';
-
-const KEEP_VERSIONS = 5;
-const MAX_BUILDS = 2;
-const BUILD_TIMEOUT_MS = 15 * 60 * 1000;
-let building = 0;
-
-let saving = Promise.resolve();
-
-async function saveLog(message) {
-    const { deploymentId, log, stage, files, commit } = JSON.parse(message);
-    await prisma.deployment.update({
-        where: { id: deploymentId },
-        data: { files, commitSha: commit, logs: { create: { log, stage } } },
-    });
-}
 
 async function initRedis() {
     await client.connect();
     await subscriber.connect();
+    // The worker and the builds publish these. It saves the logs, so nothing is lost while the API restarts.
+    await subscriber.pSubscribe('status:*', (message, channel) => {
+        io.to(channel.replace('status:', 'log:')).emit('status', JSON.parse(message));
+    });
     await subscriber.pSubscribe('log:*', (message, channel) => {
         console.log(`[${channel}]`, message);
         io.to(channel).emit('message', message);
-        // One at a time, so logs are saved in the order they were printed.
-        saving = saving.then(() => saveLog(message)).catch((err) => console.error('Save log error:', err));
     });
-}
-
-const containerName = (deploymentId) => `kdeploy-build-${deploymentId}`;
-
-// Goes the same way as build output: to the browser and to the saved logs.
-const publishLog = (deployment, log, stage) =>
-    client.publish(`log:${deployment.project.subDomain}`, JSON.stringify({ log, stage, deploymentId: deployment.id }));
-
-// What the proxy reads: a folder in storage, or a server's container.
-const livePointer = ({ id, isServer }) => (isServer ? `app:${id}` : id);
-
-// Postgres is the source of truth, Redis is the fast copy the proxy reads on every visit.
-async function makeLive(project, deployment) {
-    const { liveDeploymentId: old } = await prisma.project.findUnique({ where: { id: project.id } });
-    await prisma.project.update({ where: { id: project.id }, data: { liveDeploymentId: deployment.id } });
-    await client.set(`live:${project.subDomain}`, livePointer(deployment));
-    // Not awaited: the old server gets 10 seconds to finish its last answers.
-    if (old && old !== deployment.id) servers.stop(old).catch((err) => console.error(`Stop ${old} error:`, err));
 }
 
 // Redis keeps nothing on disk, so write every pointer again each time it connects.
@@ -122,192 +69,7 @@ client.on('ready', async () => {
     }
 });
 
-async function deleteFiles(deploymentId) {
-    await servers.remove(deploymentId);
-    const Prefix = `__outputs/${deploymentId}/`;
-    for (;;) {
-        // Lists and deletes up to 1000 files at a time, until none are left.
-        const { Contents = [] } = await s3.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, Prefix }));
-        if (Contents.length === 0) return;
-        const { Errors = [] } = await s3.send(new DeleteObjectsCommand({
-            Bucket: S3_BUCKET,
-            Delete: { Objects: Contents.map(({ Key }) => ({ Key })) },
-        }));
-        if (Errors.length > 0) throw new Error(`${Errors[0].Key}: ${Errors[0].Message}`);
-    }
-}
-
-// Keeps the newest versions, plus the live one however old it is.
-async function deleteOldVersions(projectId) {
-    const { liveDeploymentId } = await prisma.project.findUnique({ where: { id: projectId } });
-    const versions = await prisma.deployment.findMany({
-        where: { projectId, available: true },
-        orderBy: { createdAt: 'desc' },
-    });
-    for (const { id } of versions.slice(KEEP_VERSIONS)) {
-        if (id === liveDeploymentId) continue;
-        // First stop offering it for rollback, then delete.
-        await prisma.deployment.update({ where: { id }, data: { available: false } });
-        await deleteFiles(id);
-    }
-}
-
-async function finishDeployment(deployment, status) {
-    const { finishedAt, available, commitSha } = await prisma.deployment.update({
-        where: { id: deployment.id },
-        data: { status, finishedAt: new Date(), available: status === 'READY' },
-    });
-    if (status === 'READY') {
-        // Two builds can overlap. A slow old one must not replace a newer version.
-        const newer = await prisma.deployment.findFirst({
-            where: { projectId: deployment.projectId, status: 'READY', createdAt: { gt: deployment.createdAt } },
-        });
-        if (!newer) await makeLive(deployment.project, deployment);
-        else if (deployment.isServer) await servers.stop(deployment.id);
-    }
-    const { liveDeploymentId } = await prisma.project.findUnique({ where: { id: deployment.projectId } });
-    io.to(`log:${deployment.project.subDomain}`).emit('status', {
-        deploymentId: deployment.id,
-        status,
-        startedAt: deployment.startedAt,
-        finishedAt,
-        available,
-        commitSha,
-        isServer: deployment.isServer,
-        liveDeploymentId,
-    });
-}
-
-async function queueDeployment(project) {
-    const deployment = await prisma.deployment.create({
-        data: { projectId: project.id, status: 'QUEUED' },
-    });
-    io.to(`log:${project.subDomain}`).emit('status', { deploymentId: deployment.id, status: 'QUEUED' });
-    startBuilds();
-    return deployment;
-}
-
-// The queue is the QUEUED rows in Postgres, oldest first, so it survives a restart.
-// shortcut: building is counted in memory, move it to the database to run more than one API.
-async function startBuilds() {
-    while (building < MAX_BUILDS) {
-        building++; // before any await, so two calls can't both take the last place
-        let deployment;
-        try {
-            deployment = await takeNextDeployment();
-        } catch (err) {
-            console.error('Queue error:', err);
-        }
-        if (!deployment) {
-            building--;
-            return;
-        }
-        runBuild(deployment)
-            .catch((err) => console.error(`Build ${deployment.id} error:`, err))
-            .finally(() => {
-                building--;
-                startBuilds();
-            });
-    }
-}
-
-async function takeNextDeployment() {
-    const next = await prisma.deployment.findFirst({
-        where: { status: 'QUEUED' },
-        orderBy: { createdAt: 'asc' },
-        include: { project: { omit: { env: false } } },
-    });
-    if (!next) return null;
-    const startedAt = new Date();
-    // Only one caller can change it from QUEUED, so a deployment never builds twice.
-    const { count } = await prisma.deployment.updateMany({
-        where: { id: next.id, status: 'QUEUED' },
-        data: { status: 'INPROGRESS', startedAt },
-    });
-    if (count === 0) return takeNextDeployment();
-    io.to(`log:${next.project.subDomain}`).emit('status', { deploymentId: next.id, status: 'INPROGRESS', startedAt });
-    return { ...next, startedAt };
-}
-
-// The first start is part of the build: a server that doesn't answer never replaces the live one.
-async function startServer(deployment) {
-    deployment.isServer = true;
-    await prisma.deployment.update({ where: { id: deployment.id }, data: { isServer: true } });
-    await publishLog(deployment, 'Starting the server...', 'upload');
-    try {
-        await servers.start(deployment.id);
-        await publishLog(deployment, 'The server answers.', 'ready');
-        return true;
-    } catch (err) {
-        console.error(`Start ${deployment.id} error:`, err.message);
-        await publishLog(deployment, await servers.readLog(deployment.id, 50), 'upload');
-        await publishLog(deployment, "Err: The server didn't answer within 60 seconds. It must listen on process.env.PORT, on all addresses.", 'fail');
-        return false;
-    }
-}
-
-async function runBuild(deployment) {
-    const { project } = deployment;
-    let ok = false;
-    let container;
-    try {
-        container = await docker.createContainer({
-            name: containerName(deployment.id),
-            Image: BUILDER_IMAGE,
-            Env: [
-                `GIT_REPO_URL=${project.gitURL}`,
-                `PROJECT_ID=${project.subDomain}`,
-                `DEPLOYMENT_ID=${deployment.id}`,
-                `BUILD_ENV=${JSON.stringify(project.env)}`,
-                `S3_BUCKET=${S3_BUCKET}`,
-                `S3_ENDPOINT=${process.env.BUILD_S3_ENDPOINT || 'http://host.docker.internal:9000'}`,
-                `S3_ACCESS_KEY=${process.env.S3_ACCESS_KEY || 'minioadmin'}`,
-                `S3_SECRET_KEY=${process.env.S3_SECRET_KEY || 'minioadmin'}`,
-                `REDIS_CLIENT=${process.env.BUILD_REDIS_URL || 'redis://host.docker.internal:6379'}`,
-            ],
-            HostConfig: { NetworkMode: process.env.BUILD_NETWORK },
-        });
-        const exit = container.wait({ condition: 'next-exit' });
-        exit.catch(() => {}); // when start() fails, nobody awaits it
-        await container.start();
-        // Without a limit, one stuck build would block its place in the queue forever.
-        const timer = setTimeout(() => {
-            publishLog(deployment, `Err: Stopped after ${BUILD_TIMEOUT_MS / 60000} minutes.`).catch(() => {});
-            container.kill().catch(() => {});
-        }, BUILD_TIMEOUT_MS);
-        const result = await exit.finally(() => clearTimeout(timer));
-        ok = result.StatusCode === 0;
-        if (ok && (await servers.create(deployment, container, BUILDER_IMAGE))) ok = await startServer(deployment);
-    } catch (err) {
-        console.error(`Build ${deployment.id} error:`, err);
-        ok = false;
-        await publishLog(deployment, "Err: Couldn't run the build container. Check the API logs.").catch(() => {});
-    } finally {
-        await container?.remove({ force: true }).catch(() => {});
-    }
-    await finishDeployment(deployment, ok ? 'READY' : 'FAIL');
-    if (ok) await deleteOldVersions(deployment.projectId);
-    else await deleteFiles(deployment.id); // whatever was uploaded before it failed
-}
-
-// After a restart nobody is waiting for the old build containers, so end them and say so.
-async function failInterruptedBuilds() {
-    const interrupted = await prisma.deployment.findMany({
-        where: { status: 'INPROGRESS' },
-        include: { project: true },
-    });
-    for (const deployment of interrupted) {
-        await docker.getContainer(containerName(deployment.id)).remove({ force: true }).catch(() => {});
-        await publishLog(deployment, 'Err: The API restarted during this build. Deploy again.');
-        await finishDeployment(deployment, 'FAIL');
-        await deleteFiles(deployment.id);
-    }
-}
-
-initRedis()
-    .then(failInterruptedBuilds)
-    .then(startBuilds)
-    .catch((err) => console.error('Startup error:', err));
+initRedis().catch((err) => console.error('Startup error:', err));
 
 
 io.on('connection', (socket) => {
@@ -316,7 +78,6 @@ io.on('connection', (socket) => {
         socket.emit('message', `Joined ${channel}`);
     });
 });
-
 
 
 // Deploy on push. Before express.json(), because the signature covers the raw bytes.
@@ -486,6 +247,7 @@ app.get('/deployments/:id', async (req, res) => {
         include: {
             project: true,
             logs: { orderBy: { createdAt: 'asc' } },
+            events: { orderBy: { id: 'asc' } },
         },
     });
     if (!deployment) {
@@ -517,8 +279,6 @@ app.get('/deployments/:id/file', async (req, res) => {
     }));
     return res.json({ status: 'success', data: { text: await Body.transformToString(), cut: file.size > FILE_VIEW_BYTES } });
 });
-
-
 
 
 server.listen(PORT, () => console.log(`API Server Running..${PORT}`))

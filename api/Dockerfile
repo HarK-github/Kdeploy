@@ -10,6 +10,6 @@ RUN npm install
 
 COPY prisma ./prisma
 RUN npx prisma generate
-COPY ./index.js ./github.js ./servers.js ./
+COPY ./index.js ./worker.js ./store.js ./github.js ./servers.js ./
 
 CMD [ "sh", "-c", "npx prisma migrate deploy && node index.js" ]

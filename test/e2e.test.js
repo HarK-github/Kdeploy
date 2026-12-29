@@ -90,6 +90,7 @@ test('a deploy is live on the project address', async () => {
     assert.equal(first.commitSha, sha);
     assert.equal(first.project.liveDeploymentId, first.id);
     assert.equal((await visit(project.subDomain)).body, '<h1>v1</h1>');
+    assert.deepEqual(first.events.map(({ event }) => event), ['QUEUED', 'STARTED', 'READY', 'LIVE']);
 });
 
 test('pages, folders and missing files', async () => {
@@ -118,6 +119,7 @@ test('a failed build leaves the live site alone', async () => {
     commit('broken', { 'build.js': 'process.exit(1)' });
     const failed = await finished(await deploy());
     assert.equal(failed.status, 'FAIL');
+    assert.deepEqual(failed.events.map(({ event }) => event), ['QUEUED', 'STARTED', 'FAIL']);
     assert.equal((await visit(project.subDomain)).body, '<h1>v1</h1>');
     assert.equal((await api(`/deployments/${failed.id}/live`, {})).status, 409);
 });

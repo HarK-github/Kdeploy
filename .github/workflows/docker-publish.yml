@@ -18,6 +18,9 @@ jobs:
       - name: Check backend syntax
         run: |
           node --check api/index.js
+          node --check api/worker.js
+          node --check api/store.js
+          node --check api/servers.js
           node --test api/github.test.js
           node --check builder/script.js
           node --check builder/keys.js

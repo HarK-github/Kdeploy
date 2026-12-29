@@ -18,6 +18,26 @@ services:
       - REDIS_CLIENT=redis://redis-server:6379
       - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kdeploy
       - SITE_DOMAIN=${SITE_DOMAIN:-localhost}
+      - S3_ENDPOINT=http://minio:9000
+      - S3_SECRET_KEY=${S3_SECRET_KEY:-minioadmin}
+      - FRONTEND_URL=${FRONTEND_URL:-}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
+      - GITHUB_USERS=${GITHUB_USERS:-}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
+
+  # Runs the builds. The same image as the API, so both always have the same code.
+  worker:
+    image: harshkkk/kdeploy-api:latest
+    command: node worker.js
+    restart: unless-stopped
+    depends_on:
+      - api
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - REDIS_CLIENT=redis://redis-server:6379
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/kdeploy
       - BUILDER_IMAGE=harshkkk/kdeploy-builder:latest
       - BUILD_NETWORK=${COMPOSE_PROJECT_NAME}_builds
       - APPS_NETWORK=${COMPOSE_PROJECT_NAME}_apps
@@ -25,11 +45,6 @@ services:
       - BUILD_S3_ENDPOINT=http://minio:9000
       - BUILD_REDIS_URL=redis://redis-server:6379
       - S3_SECRET_KEY=${S3_SECRET_KEY:-minioadmin}
-      - FRONTEND_URL=${FRONTEND_URL:-}
-      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
-      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
-      - GITHUB_USERS=${GITHUB_USERS:-}
-      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
 
   builder:
     image: harshkkk/kdeploy-builder:latest
