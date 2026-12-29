@@ -11,12 +11,12 @@ import {
   makeLive,
   siteHost,
   siteUrl,
-  statusText,
   watchBuild,
 } from '@/lib/api';
-import { cleanLogLine, stageToStep } from '@/lib/logs';
+import { cleanLogLine, findError, stageToStep, stepTimes } from '@/lib/logs';
 import SpeederLoader from '@/components/SpeederLoader';
 import BuildProgress from '@/components/BuildProgress';
+import SiteFrame from '@/components/SiteFrame';
 
 export default function Deployment() {
   const { id } = useParams();
@@ -34,6 +34,7 @@ export default function Deployment() {
   const isLive = status === 'READY' && (!project.liveDeploymentId || project.liveDeploymentId === id);
   const isDone = status === 'READY' || status === 'FAIL';
 
+  // Runs again when the build ends: the saved logs have the time of every line.
   useEffect(() => {
     let active = true;
     getDeployment(id)
@@ -63,7 +64,7 @@ export default function Deployment() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, isDone]);
 
   useEffect(() => {
     if (!subDomain || isDone) return;
@@ -132,77 +133,89 @@ export default function Deployment() {
   const duration = formatDuration(deployment.startedAt, deployment.finishedAt);
   const files = Array.isArray(deployment.files) ? deployment.files : null;
   const totalBytes = files ? files.reduce((sum, f) => sum + (f.size || 0), 0) : 0;
+  const reason = status === 'FAIL' ? findError(logs) : [];
+  const times = isDone
+    ? stepTimes(deployment.logs ?? [], deployment.finishedAt).map((ms) => ms && (ms < 1000 ? 'Under 1s' : formatDuration(new Date(0), ms)))
+    : [];
+  const headline = {
+    QUEUED: 'Waiting for a free builder',
+    INPROGRESS: `Building ${project.name}`,
+    READY: isLive ? `${project.name} is live` : `${project.name} is built, but not live`,
+    FAIL: `${project.name} didn't build`,
+  }[status] ?? project.name;
 
   return (
-    <main className="sub-page build-page">
+    <main className="sub-page">
       <div className="page-head">
         <div>
-          <h1>{project.name}</h1>
-          <div className="sub-meta">
-            <span className={`status ${status === 'READY' && !isLive ? '' : status}`} role="status">
-              {statusText(deployment, project.liveDeploymentId)}
-            </span>
-            {deployment.commitSha && <code>{deployment.commitSha.slice(0, 7)}</code>}
-            {duration && <span>Built in {duration}</span>}
-            {files && files.length > 0 && <span>{files.length} files ({formatBytes(totalBytes)})</span>}
-            <code>{siteHost(subDomain)}</code>
-            <span>{project.gitURL}</span>
-          </div>
+          <h1 role="status">{headline}</h1>
+          <p>
+            <Link href={`/projects/${project.id}`}>All versions of {project.name}</Link>
+          </p>
         </div>
         <div className="page-actions">
-          <Link href="/workspace" className="btn btn-small btn-soft">
-            3D workspace
-          </Link>
-          <Link href="/projects" className="btn btn-small btn-soft">
-            Projects
-          </Link>
           {isDone && (
-            <button type="button" className="btn btn-small btn-soft" disabled={busy} onClick={handleRedeploy}>
-              {busy ? 'Starting…' : 'Deploy again'}
+            <button type="button" className={`btn ${status === 'FAIL' ? 'btn-light' : 'btn-soft'}`} disabled={busy} onClick={handleRedeploy}>
+              {status === 'FAIL' ? 'Try again' : 'Deploy again'}
             </button>
           )}
-          {deployment.available && (
-            <a href={siteUrl(id)} className="btn btn-small btn-soft" target="_blank" rel="noopener noreferrer">
-              Preview ↗
-            </a>
-          )}
           {deployment.available && !isLive && (
-            <button type="button" className="btn btn-small btn-light" disabled={busy} onClick={handleMakeLive}>
-              Make live
+            <button type="button" className="btn btn-light" disabled={busy} onClick={handleMakeLive}>
+              Make this live
             </button>
           )}
           {isLive && (
-            <a
-              href={siteUrl(subDomain)}
-              className="btn btn-small btn-light"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a href={siteUrl(subDomain)} className="btn btn-light" target="_blank" rel="noopener noreferrer">
               Open site ↗
             </a>
           )}
         </div>
       </div>
 
-      <BuildProgress activeStep={activeStep} status={status} />
-
       {error && <p className="error" role="alert">{error}</p>}
 
-      {isDone && logs.length === 0 ? (
-        <p className="note">
-          {status === 'FAIL'
-            ? 'No logs to show. If it failed straight away, check that the repo URL is correct and public.'
-            : 'No logs were recorded for this deployment.'}
-        </p>
-      ) : (
-        <div className="log build-log" ref={logRef} tabIndex={0} role="region" aria-label="Build logs">
-          {logs.length === 0 ? (
-            <div>Waiting for container output…</div>
+      <BuildProgress activeStep={activeStep} status={status} times={times} />
+
+      {status === 'FAIL' && (
+        <section className="reason">
+          <h2>What went wrong</h2>
+          {reason.length > 0 ? (
+            <pre>{reason.join('\n')}</pre>
           ) : (
-            logs.map((log, index) => <div key={index}>{log}</div>)
+            <p>{logs.length === 0 ? 'There are no logs. Check that the repository address is correct and public.' : 'The log below has the details.'}</p>
           )}
+          <p>{project.liveDeploymentId ? 'Your live site still shows the last version that worked.' : 'Nothing was put online.'}</p>
+        </section>
+      )}
+
+      {status === 'READY' && (
+        <div className="result">
+          <SiteFrame url={siteUrl(deployment.available ? id : subDomain)} name={project.name} zoom={0.5} />
+          <dl>
+            <div>
+              <dt>Address</dt>
+              <dd><a href={siteUrl(subDomain)} target="_blank" rel="noopener noreferrer">{siteHost(subDomain)}</a></dd>
+            </div>
+            {deployment.available && (
+              <div>
+                <dt>This version only</dt>
+                <dd><a href={siteUrl(id)} target="_blank" rel="noopener noreferrer">Preview link ↗</a></dd>
+              </div>
+            )}
+            {duration && <div><dt>Build time</dt><dd>{duration}</dd></div>}
+            {files && <div><dt>Size</dt><dd>{files.length} files, {formatBytes(totalBytes)}</dd></div>}
+            {deployment.commitSha && <div><dt>Commit</dt><dd>{deployment.commitSha.slice(0, 7)}</dd></div>}
+          </dl>
         </div>
       )}
+
+      <section className="log-section">
+        <h2>Build log</h2>
+        <div className="log" ref={logRef} tabIndex={0} role="region" aria-label="Build log">
+          {logs.length === 0 && <div>{isDone ? 'Nothing was recorded.' : 'The first lines appear when the container starts.'}</div>}
+          {logs.map((log, index) => <div key={index}>{log}</div>)}
+        </div>
+      </section>
     </main>
   );
 }

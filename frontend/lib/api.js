@@ -75,6 +75,21 @@ export function statusText({ id, status }, liveDeploymentId) {
   return status === 'READY' && liveDeploymentId && id !== liveDeploymentId ? 'Built' : STATUS[status];
 }
 
+export const isRunning = (status) => status === 'QUEUED' || status === 'INPROGRESS';
+
+// An older version stays online while a newer build runs or fails.
+export const isOnline = ({ liveDeploymentId, Deployment = [] }) =>
+  Boolean(liveDeploymentId) || Deployment.some((d) => d.status === 'READY');
+
+export function timeAgo(date) {
+  const seconds = (new Date(date) - Date.now()) / 1000;
+  const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+  for (const [unit, size] of [['day', 86400], ['hour', 3600], ['minute', 60]]) {
+    if (Math.abs(seconds) >= size) return format.format(Math.trunc(seconds / size), unit);
+  }
+  return 'just now';
+}
+
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return `${bytes} B`;

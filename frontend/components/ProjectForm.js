@@ -1,19 +1,30 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { repoSlug } from '@/lib/architecture';
 import { EXAMPLES } from '@/lib/browserProjects';
+
+// https://github.com/you/my-site -> my-site
+const nameFrom = (gitURL) => repoSlug(gitURL.trim().replace(/\/+$/, '')).split('/')[1] || '';
 
 // onLaunch(name, gitURL) may throw; the message is shown and the fields are kept.
 export default function ProjectForm({ onLaunch, cancel, showExamples }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [gitURL, setGitURL] = useState('');
+  const [name, setName] = useState(null); // null: follow the address until it's edited
 
-  async function launch(name, gitURL, form) {
+  useEffect(() => {
+    setGitURL(new URLSearchParams(location.search).get('repo') || ''); // from the form on the home page
+  }, []);
+
+  async function launch(projectName, url) {
     setBusy(true);
     setError('');
     try {
-      await onLaunch(name, gitURL);
-      form?.reset();
+      await onLaunch(projectName, url);
+      setGitURL('');
+      setName(null);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -23,26 +34,38 @@ export default function ProjectForm({ onLaunch, cancel, showExamples }) {
 
   function handleSubmit(event) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    launch(data.get('name').trim(), data.get('gitURL').trim(), event.currentTarget);
+    launch((name ?? nameFrom(gitURL)).trim(), gitURL.trim());
   }
 
   return (
     <form className="launch-form" onSubmit={handleSubmit}>
       <label>
-        Project name
-        <input name="name" required pattern=".*\S.*" title="Enter a name" placeholder="my-site" autoComplete="off" />
-      </label>
-      <label>
-        Git repository URL
+        Git repository address
         <input
           name="gitURL"
           type="url"
           required
           pattern="https://[^\/]+/.+"
-          title="Enter a public repo URL that starts with https://"
+          title="Enter a public repo address that starts with https://"
           placeholder="https://github.com/you/my-site"
           autoComplete="off"
+          spellCheck={false}
+          autoFocus
+          value={gitURL}
+          onChange={(event) => setGitURL(event.target.value)}
+        />
+      </label>
+      <label>
+        Project name
+        <input
+          name="name"
+          required
+          pattern=".*\S.*"
+          title="Enter a name"
+          placeholder="my-site"
+          autoComplete="off"
+          value={name ?? nameFrom(gitURL)}
+          onChange={(event) => setName(event.target.value)}
         />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
@@ -54,11 +77,11 @@ export default function ProjectForm({ onLaunch, cancel, showExamples }) {
         <div className="examples">
           <h2>Or run a ready-made project</h2>
           <ul>
-            {EXAMPLES.map(({ name, text, gitURL }) => (
-              <li key={name}>
-                <button type="button" disabled={busy} onClick={() => launch(name, gitURL)}>
+            {EXAMPLES.map(({ name: example, text, gitURL: url }) => (
+              <li key={example}>
+                <button type="button" disabled={busy} onClick={() => launch(example, url)}>
                   <strong>{text}</strong>
-                  <span>{gitURL.replace('https://github.com/', '')}</span>
+                  <span>{url.replace('https://github.com/', '')}</span>
                 </button>
               </li>
             ))}

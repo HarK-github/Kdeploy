@@ -7,7 +7,8 @@ import { PIPELINE_STEPS } from '@/lib/architecture';
 const CELL = 5;
 
 // A bar that fills as the build moves on and is made of the site's dots. Only the dots at its front move. activeStep is -1 before it starts.
-export default function BuildProgress({ activeStep, status }) {
+// times: how long each finished step took, as text.
+export default function BuildProgress({ activeStep, status, times = [] }) {
   const bandRef = useRef(null);
   const canvasRef = useRef(null);
   const frontRef = useRef(0); // where the fill ends, from 0 to 1; kept so it glides between steps
@@ -87,7 +88,7 @@ export default function BuildProgress({ activeStep, status }) {
         {PIPELINE_STEPS.map((step, index) => (
           <li key={step.title} className={stepClass(index)} aria-current={index === activeStep && running ? 'step' : undefined}>
             <h3>{step.title}</h3>
-            <p>{step.text}</p>
+            <p>{times[index] || step.text}</p>
           </li>
         ))}
       </ol>

@@ -61,11 +61,11 @@ export const PARTS = [
 ];
 
 export const PIPELINE_STEPS = [
-  { title: 'Clone', text: 'Fresh git clone inside an isolated container' },
-  { title: 'Install', text: 'npm install pulls every dependency' },
-  { title: 'Build', text: 'npm run build compiles the production bundle' },
-  { title: 'Upload', text: 'Build output syncs to S3 storage' },
-  { title: 'Route', text: 'Reverse proxy serves it live on :8001' },
+  { title: 'Clone', text: 'Copies your repository' },
+  { title: 'Install', text: 'Downloads its packages' },
+  { title: 'Build', text: 'Runs npm run build' },
+  { title: 'Upload', text: 'Stores the finished files' },
+  { title: 'Live', text: 'Moves visitors to it' },
 ];
 
 // The part each pipeline step happens in.
