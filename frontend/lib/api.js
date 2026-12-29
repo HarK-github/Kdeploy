@@ -51,6 +51,9 @@ export const getProjects = async () =>
 export const getDeployment = async (id) =>
   (await request(`/deployments/${encodeURIComponent(id)}`)).deployment;
 
+// The start of a published file: { text, cut }. cut means there's more.
+export const getFile = (id, path) => request(`/deployments/${id}/file?path=${encodeURIComponent(path)}`);
+
 export const createProject = async (name, gitURL) =>
   ONLINE ? createBrowserProject(name, gitURL) : (await request('/project', { name, gitURL })).project;
 

@@ -8,7 +8,7 @@ const redis = require("redis")
 const {
     sameText, validWebhook, pushedRepo, SESSION_MS, createSession, readSession, readCookie, fetchLogin,
 } = require('./github.js');
-const { S3Client, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
+const { S3Client, GetObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const app = express()
 const server = http.createServer(app);
 
@@ -452,6 +452,23 @@ app.get('/deployments/:id', async (req, res) => {
         return res.status(404).json({ error: 'Deployment not found' });
     }
     return res.json({ status: 'success', data: { deployment } });
+});
+
+const FILE_VIEW_BYTES = 200_000;
+
+// The start of one published file, as text for the workspace.
+app.get('/deployments/:id/file', async (req, res) => {
+    const deployment = await prisma.deployment.findUnique({ where: { id: req.params.id } });
+    // Only paths from the saved list, so nobody can ask for something else in storage.
+    const file = deployment?.available && deployment.files?.find(({ path }) => path === req.query.path);
+    if (!file) return res.status(404).json({ error: 'File not found' });
+    if (!file.size) return res.json({ status: 'success', data: { text: '', cut: false } }); // storage refuses a range of nothing
+    const { Body } = await s3.send(new GetObjectCommand({
+        Bucket: S3_BUCKET,
+        Key: `__outputs/${deployment.id}/${file.path}`,
+        Range: `bytes=0-${FILE_VIEW_BYTES - 1}`,
+    }));
+    return res.json({ status: 'success', data: { text: await Body.transformToString(), cut: file.size > FILE_VIEW_BYTES } });
 });
 
 
