@@ -41,3 +41,24 @@ export function parseLog(message, expectedDeploymentId) {
   if (!line) return null;
   return { line, step: stageToStep(data.stage, line, 0), files: data.files };
 }
+
+// The lines that say why a build failed, so nobody has to search the whole log.
+export function findError(lines) {
+  const all = lines.flatMap((line) => line.split('\n'));
+  const at = all.findIndex((line) => /\berror\b(?! Command)|ERR!|Stopped after|Couldn't run|restarted during/i.test(line) && !/npm (warn|notice)/i.test(line));
+  return at === -1 ? [] : all.slice(at, at + 4).filter((line) => line.trim());
+}
+
+// How long each step took, in ms, from the saved logs. A step ends when the next one starts.
+export function stepTimes(entries, finishedAt) {
+  const starts = [];
+  for (const { stage, createdAt } of entries) {
+    const step = STAGE_STEP[stage];
+    if (step >= 0 && starts[step] === undefined) starts[step] = new Date(createdAt).getTime();
+  }
+  return [0, 1, 2, 3].map((step) => {
+    if (starts[step] === undefined) return undefined;
+    const next = starts.slice(step + 1).find((start) => start !== undefined) ?? new Date(finishedAt).getTime();
+    return next - starts[step];
+  });
+}
