@@ -339,3 +339,12 @@ Branch `versioned-deploys`. Read each commit with `git show <hash>`. To run the 
 - **Bug 1:** `Math.floor((i / n) * n)` can give `i - 1`, because `i / n` is rounded. That left holes in the picture. Multiply first, then divide.
 - **Bug 2:** the previews were blocked. Our pages are cross-origin isolated (WebContainers need that), and such pages refuse normal frames. `<iframe credentialless>` is allowed, because it loads the site without its cookies or storage.
 - **Interview question:** the frame has `allow-scripts allow-same-origin`. When is that pair dangerous, and why is it fine here? (Only when the framed page has the same origin as ours. Deployed sites have their own.)
+
+### 15. `6e8e5b7` and `11191b6` The dotted home page
+- **Idea:** the headline, the four pictures and the site preview are the same dots. Each scene is only a list of target positions, and scrolling picks the list.
+- **Look at:** `toDots` and `fitText` in `HeroMatrix.js`. The browser draws the words on a tiny hidden canvas, and every filled pixel becomes a dot. No letter shapes are stored anywhere.
+- **Look at:** the end of `tick`. When nothing moves, it doesn't ask for another frame, so these dots cost nothing at rest. `wake` starts it again.
+- **The canvas is only paint:** the real `<h1>` is still in the page, made transparent once the canvas is ready. Screen readers can read it, and without JavaScript it's simply visible.
+- **Scroll without a library:** `.story` is 460vh tall and `.stage` is `position: sticky`. How far the track has moved decides the scene.
+- **Bug found by looking:** the soft edge between dark ink and light blue was closest to *green*, so green dots appeared in the browser bar. See `nearest`.
+- **Interview question:** why is the dot position kept in a plain array and not in React state? (It changes 60 times a second for thousands of dots. React only needs to know the scene and the address.)
