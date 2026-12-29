@@ -26,7 +26,7 @@ and open the site on its own subdomain.
 <a href="#build-notes">Build notes</a>
 </p>
 
-<img src="docs/images/workspace.png" alt="The workspace, showing the five parts of a deployment and the numbers of a project" width="100%">
+<img src="docs/images/workspace.png" alt="The workspace: the files of a site, its versions and the build log" width="100%">
 
 </div>
 
@@ -39,7 +39,7 @@ and open the site on its own subdomain.
 - **Build queue:** 2 builds run at once and the rest wait, also through a restart.
 - **Functions:** `.wasm` files in `dist/api/` answer requests to `/api/<name>`.
 - **Deploy on push, build variables and GitHub sign-in:** see [Put it on a server](#put-it-on-a-server).
-- **Workspace:** see build times, site size and versions at a glance, and follow a build from repository to live site.
+- **Workspace:** browse the published files, compare versions, go back to an older one, and follow a build in its log.
 
 ## Architecture
 
